@@ -1,4 +1,4 @@
-module SqlcGenCrystal
+module CrSQL
   class Generator
     COMMANDS         = %w(:one :many :exec :execrows :execresult)
     RESERVED_METHODS = %w(initialize db transaction with_transaction class clone dup hash inspect itself object_id same? tap to_s try)

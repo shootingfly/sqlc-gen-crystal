@@ -1,4 +1,4 @@
-module SqlcGenCrystal
+module CrSQL
   class Project
     CONFIG_NAMES = %w(sqlc.yaml sqlc.yml sqlc.json)
     SCHEMA       = <<-SQL

@@ -2,7 +2,7 @@ require "option_parser"
 require "yaml"
 require "./project"
 
-module SqlcGenCrystal
+module CrSQL
   class CLI
     HELP = <<-TEXT
       Usage: crsql <command> [options]
@@ -30,7 +30,7 @@ module SqlcGenCrystal
         @output.puts VERSION
       when "/plugin.CodegenService/Generate"
         raise Error.new("Unexpected plugin arguments") unless args.size == 1
-        @output << SqlcGenCrystal.generate(@input.gets_to_end)
+        @output << CrSQL.generate(@input.gets_to_end)
       when "init"
         module_name = "App::Store"
         help = false

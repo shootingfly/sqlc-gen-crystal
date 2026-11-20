@@ -1,11 +1,11 @@
 require "../spec_helper"
 
 private def column(type, nullable = false, array = false, dims = 0)
-  SqlcGenCrystal::Protocol::Column.from_json({name: "value", type: {name: type}, not_null: !nullable, is_array: array, array_dims: dims}.to_json)
+  CrSQL::Protocol::Column.from_json({name: "value", type: {name: type}, not_null: !nullable, is_array: array, array_dims: dims}.to_json)
 end
 
-describe SqlcGenCrystal::TypeMapper do
-  mapper = SqlcGenCrystal::TypeMapper.new
+describe CrSQL::TypeMapper do
+  mapper = CrSQL::TypeMapper.new
 
   it "accepts sqlc's qualified PostgreSQL builtin type names" do
     mapper.map(column("pg_catalog.int8")).should eq("Int64")
@@ -23,7 +23,7 @@ describe SqlcGenCrystal::TypeMapper do
   end
 
   it "rejects multidimensional arrays" do
-    expect_raises(SqlcGenCrystal::Error, /Multidimensional/) { mapper.map(column("int4", false, true, 2)) }
+    expect_raises(CrSQL::Error, /Multidimensional/) { mapper.map(column("int4", false, true, 2)) }
   end
 
   it "serializes structured document parameters for the driver" do

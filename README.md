@@ -2,15 +2,15 @@
 
 用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL 数据访问代码。
 
-仓库和 Shard 名称仍为 `sqlc-gen-crystal`，可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
+仓库、Shard 项目名和可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
 
 ## 安装
 
 先安装 Crystal 和 [sqlc](https://docs.sqlc.dev/en/latest/overview/install.html)，再构建命令：
 
 ```sh
-git clone https://github.com/shootingfly/sqlc-gen-crystal.git
-cd sqlc-gen-crystal
+git clone https://github.com/shootingfly/crsql.git
+cd crsql
 mkdir -p bin
 crystal build src/cli.cr --release -o bin/crsql
 export PATH="$PWD/bin:$PATH"
@@ -155,7 +155,7 @@ plugins:
       format: json
 ```
 
-这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。旧配置应把插件命令从 `sqlc-gen-crystal` 改成 `crsql`，再重新生成代码。
+这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
 插件选项目前只有 `module`，未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 

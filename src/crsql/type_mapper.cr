@@ -1,4 +1,4 @@
-module SqlcGenCrystal
+module CrSQL
   class TypeMapper
     TYPES = {
       "int2" => "Int16", "smallint" => "Int16",

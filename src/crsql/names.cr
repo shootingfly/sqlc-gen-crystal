@@ -1,4 +1,4 @@
-module SqlcGenCrystal::Names
+module CrSQL::Names
   RESERVED       = %w(abstract alias annotation as as? asm begin break case class def do else elsif end ensure enum extend false for fun if in include instance_sizeof is_a? lib macro module next nil nil? of offsetof out pointerof private protected require rescue responds_to? return select self sizeof struct super then true type typeof uninitialized union unless until verbatim when while with yield)
   OBJECT_METHODS = %w(initialize clone dup hash inspect itself object_id tap to_s try)
 

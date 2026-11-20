@@ -1,6 +1,6 @@
 require "../spec_helper"
 
-describe SqlcGenCrystal do
+describe CrSQL do
   it "reads sqlc proto field names and emits typed keyword parameters" do
     source = generated_source(request_with(<<-JSON))
       [{"name":"GetAuthor","filename":"query.sql","cmd":":one","text":"SELECT name FROM authors WHERE id = $1",
@@ -19,8 +19,8 @@ describe SqlcGenCrystal do
       [{"name":"GetShape","filename":"shapes.sql","cmd":":one","text":"SELECT shape",
         "columns":[{"name":"shape","type":{"schema":"public","name":"shape"}}]}]
       JSON
-    expect_raises(SqlcGenCrystal::Error, /shapes.sql: query GetShape: Unsupported database type public.shape/) do
-      SqlcGenCrystal.generate(request)
+    expect_raises(CrSQL::Error, /shapes.sql: query GetShape: Unsupported database type public.shape/) do
+      CrSQL.generate(request)
     end
   end
 
@@ -29,7 +29,7 @@ describe SqlcGenCrystal do
       [{"name":"GetURL","cmd":":exec","text":"DELETE FROM a"},
        {"name":"GetUrl","cmd":":exec","text":"DELETE FROM b"}]
       JSON
-    expect_raises(SqlcGenCrystal::Error, /duplicated or reserved/) { SqlcGenCrystal.generate(request) }
+    expect_raises(CrSQL::Error, /duplicated or reserved/) { CrSQL.generate(request) }
   end
 
   it "rejects result names that collide after removing underscores" do
@@ -37,36 +37,36 @@ describe SqlcGenCrystal do
       [{"name":"Foo","cmd":":exec","text":"DELETE FROM a"},
        {"name":"Foo_","cmd":":exec","text":"DELETE FROM b"}]
       JSON
-    expect_raises(SqlcGenCrystal::Error, /result type FooRow is duplicated/) { SqlcGenCrystal.generate(request) }
+    expect_raises(CrSQL::Error, /result type FooRow is duplicated/) { CrSQL.generate(request) }
   end
 
   it "rejects unsupported engines, annotations and misspelled options" do
-    expect_raises(SqlcGenCrystal::Error, /Only PostgreSQL/) do
-      SqlcGenCrystal.generate(request_with("[]", engine: "sqlite"))
+    expect_raises(CrSQL::Error, /Only PostgreSQL/) do
+      CrSQL.generate(request_with("[]", engine: "sqlite"))
     end
-    expect_raises(SqlcGenCrystal::Error, /Unsupported query annotation/) do
-      SqlcGenCrystal.generate(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"COPY x"}])))
+    expect_raises(CrSQL::Error, /Unsupported query annotation/) do
+      CrSQL.generate(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"COPY x"}])))
     end
-    expect_raises(SqlcGenCrystal::Error, /Invalid plugin options/) do
-      SqlcGenCrystal.generate(request_with("[]", %({"modul":"Typo"})))
+    expect_raises(CrSQL::Error, /Invalid plugin options/) do
+      CrSQL.generate(request_with("[]", %({"modul":"Typo"})))
     end
   end
 
   it "reserves the transaction convenience method" do
-    expect_raises(SqlcGenCrystal::Error, /duplicated or reserved/) do
-      SqlcGenCrystal.generate(request_with(%([{"name":"Transaction","cmd":":exec","text":"DELETE FROM a"}])))
+    expect_raises(CrSQL::Error, /duplicated or reserved/) do
+      CrSQL.generate(request_with(%([{"name":"Transaction","cmd":":exec","text":"DELETE FROM a"}])))
     end
   end
 
   it "rejects invalid module names and missing parameter positions" do
-    expect_raises(SqlcGenCrystal::Error, /Crystal constant path/) do
-      SqlcGenCrystal.generate(request_with("[]", %({"module":"bad; code"})))
+    expect_raises(CrSQL::Error, /Crystal constant path/) do
+      CrSQL.generate(request_with("[]", %({"module":"bad; code"})))
     end
     request = request_with(<<-JSON)
       [{"name":"Delete","cmd":":exec","text":"DELETE FROM a WHERE id=$2",
         "params":[{"number":2,"column":{"name":"id","type":{"name":"int8"}}}]}]
       JSON
-    expect_raises(SqlcGenCrystal::Error, /contiguous and unique/) { SqlcGenCrystal.generate(request) }
+    expect_raises(CrSQL::Error, /contiguous and unique/) { CrSQL.generate(request) }
   end
 
   it "escapes interpolations in database query text" do

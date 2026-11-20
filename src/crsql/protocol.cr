@@ -1,4 +1,4 @@
-module SqlcGenCrystal::Protocol
+module CrSQL::Protocol
   struct Identifier
     include JSON::Serializable
 
@@ -62,7 +62,7 @@ module SqlcGenCrystal::Protocol
       raw = plugin_options.empty? ? "{}" : Base64.decode_string(plugin_options)
       Protocol::Options.from_json(raw)
     rescue ex : ArgumentError | JSON::ParseException | JSON::SerializableError
-      raise SqlcGenCrystal::Error.new("Invalid plugin options: #{ex.message}")
+      raise CrSQL::Error.new("Invalid plugin options: #{ex.message}")
     end
   end
 end

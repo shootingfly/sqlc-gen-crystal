@@ -1,4 +1,4 @@
-require "./sqlc_gen_crystal"
-require "./sqlc_gen_crystal/cli"
+require "./crsql"
+require "./crsql/cli"
 
-exit SqlcGenCrystal::CLI.new.run(ARGV)
+exit CrSQL::CLI.new.run(ARGV)

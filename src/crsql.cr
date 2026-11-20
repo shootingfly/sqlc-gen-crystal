@@ -1,12 +1,12 @@
 require "json"
 require "base64"
 require "set"
-require "./sqlc_gen_crystal/protocol"
-require "./sqlc_gen_crystal/names"
-require "./sqlc_gen_crystal/type_mapper"
-require "./sqlc_gen_crystal/generator"
+require "./crsql/protocol"
+require "./crsql/names"
+require "./crsql/type_mapper"
+require "./crsql/generator"
 
-module SqlcGenCrystal
+module CrSQL
   VERSION = "0.1.0"
 
   class Error < Exception
