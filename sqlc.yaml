@@ -1,0 +1,15 @@
+version: "2"
+plugins:
+  - name: crystal
+    process:
+      cmd: bin/sqlc-gen-crystal
+      format: json
+sql:
+  - engine: postgresql
+    schema: examples/postgresql/schema.sql
+    queries: examples/postgresql/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/postgresql/generated
+        options:
+          module: Example::Store

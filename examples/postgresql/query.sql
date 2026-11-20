@@ -1,0 +1,97 @@
+-- name: CreateAuthor :one
+INSERT INTO authors (name, bio)
+VALUES (sqlc.arg(name), sqlc.narg(bio))
+RETURNING id, name, bio, active;
+
+-- name: GetAuthor :one
+SELECT id, name, bio, active FROM authors WHERE id = sqlc.arg(id);
+
+-- name: FindAuthorByName :one
+SELECT id, name FROM authors WHERE name = sqlc.arg(name);
+
+-- name: ListAuthors :many
+SELECT id, name, bio, active FROM authors ORDER BY id;
+
+-- name: RenameAuthor :execrows
+UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id);
+
+-- name: DeactivateAuthor :exec
+UPDATE authors SET active = false WHERE id = sqlc.arg(id);
+
+-- name: DeleteAuthor :execresult
+DELETE FROM authors WHERE id = sqlc.arg(id);
+
+-- name: CreateBook :one
+INSERT INTO books (author_id, title)
+VALUES (sqlc.arg(author_id), sqlc.arg(title))
+RETURNING id, author_id, title;
+
+-- name: ListAuthorBooks :many
+SELECT authors.id AS author_id, books.id AS book_id, books.title
+FROM authors LEFT JOIN books ON books.author_id = authors.id
+ORDER BY authors.id, books.id;
+
+-- name: CountAuthors :one
+SELECT count(*) AS total FROM authors;
+
+-- name: FindAuthorsByIds :many
+SELECT id, name FROM authors
+WHERE id = ANY(sqlc.arg(ids)::bigint[]) ORDER BY id;
+
+-- name: RoundTripTypes :one
+SELECT
+  sqlc.arg(small_value)::smallint AS small_value,
+  sqlc.arg(integer_value)::integer AS integer_value,
+  sqlc.arg(big_value)::bigint AS big_value,
+  sqlc.arg(real_value)::real AS real_value,
+  sqlc.arg(double_value)::double precision AS double_value,
+  sqlc.arg(bool_value)::boolean AS bool_value,
+  sqlc.arg(text_value)::text AS text_value,
+  sqlc.arg(bytes_value)::bytea AS bytes_value,
+  sqlc.arg(date_value)::date AS date_value,
+  sqlc.arg(timestamp_value)::timestamp AS timestamp_value,
+  sqlc.arg(zoned_value)::timestamptz AS zoned_value,
+  sqlc.arg(uuid_value)::uuid AS uuid_value,
+  sqlc.arg(json_value)::json AS json_value,
+  sqlc.arg(jsonb_value)::jsonb AS jsonb_value,
+  sqlc.arg(numeric_value)::numeric AS numeric_value,
+  sqlc.arg(interval_value)::interval AS interval_value;
+
+-- name: EchoArray :one
+SELECT sqlc.arg(items)::integer[] AS items;
+
+-- name: EchoNullableArray :one
+INSERT INTO array_values (id, items)
+VALUES (1, sqlc.narg(items)::integer[])
+ON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items
+RETURNING items;
+
+-- name: LiteralText :one
+SELECT '#{not_crystal_code}'::text AS value;
+
+-- name: EchoNullableDocument :one
+INSERT INTO document_values (id, payload)
+VALUES (1, sqlc.narg(payload)::jsonb)
+ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload
+RETURNING payload;
+
+-- name: UnusualNames :one
+SELECT
+  sqlc.arg(rs)::text AS "class",
+  sqlc.arg(__sqlc_rs)::text AS "to_s",
+  1::integer AS "user-id",
+  2::integer AS user_id,
+  3::integer AS "3d";
+
+-- name: RoundTripArrays :one
+SELECT
+  sqlc.arg(small_values)::smallint[] AS small_values,
+  sqlc.arg(big_values)::bigint[] AS big_values,
+  sqlc.arg(real_values)::real[] AS real_values,
+  sqlc.arg(double_values)::double precision[] AS double_values,
+  sqlc.arg(bool_values)::boolean[] AS bool_values,
+  sqlc.arg(text_values)::text[] AS text_values,
+  sqlc.arg(date_values)::date[] AS date_values,
+  sqlc.arg(timestamp_values)::timestamp[] AS timestamp_values,
+  sqlc.arg(zoned_values)::timestamptz[] AS zoned_values,
+  sqlc.arg(numeric_values)::numeric[] AS numeric_values;

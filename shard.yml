@@ -1,0 +1,19 @@
+name: sqlc-gen-crystal
+version: 0.1.0
+
+authors:
+  - shootingfly
+
+description: A sqlc process plugin that generates typed Crystal database queries.
+
+crystal: ">= 1.22.0, < 2.0.0"
+license: MIT
+
+targets:
+  sqlc-gen-crystal:
+    main: src/cli.cr
+
+development_dependencies:
+  pg:
+    github: will/crystal-pg
+    version: ~> 0.31.0

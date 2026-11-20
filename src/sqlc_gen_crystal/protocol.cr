@@ -1,0 +1,68 @@
+module SqlcGenCrystal::Protocol
+  struct Identifier
+    include JSON::Serializable
+
+    getter name : String = ""
+    getter schema : String = ""
+  end
+
+  struct Column
+    include JSON::Serializable
+
+    getter name : String = ""
+    getter type : Identifier
+    getter not_null : Bool = false
+    getter is_array : Bool = false
+    getter array_dims : Int32 = 0
+    getter is_sqlc_slice : Bool = false
+    getter embed_table : Identifier?
+  end
+
+  struct Parameter
+    include JSON::Serializable
+
+    getter number : Int32
+    getter column : Column
+  end
+
+  struct Query
+    include JSON::Serializable
+
+    getter name : String
+    getter text : String
+    getter cmd : String
+    getter columns : Array(Column) = [] of Column
+    getter params : Array(Parameter) = [] of Parameter
+    getter filename : String = ""
+  end
+
+  struct Settings
+    include JSON::Serializable
+
+    getter engine : String
+  end
+
+  struct Options
+    include JSON::Serializable
+    include JSON::Serializable::Strict
+
+    @[JSON::Field(key: "module")]
+    getter module_name : String = "DBQueries"
+  end
+
+  struct Request
+    include JSON::Serializable
+
+    getter settings : Settings
+    getter queries : Array(Query) = [] of Query
+    getter sqlc_version : String = "unknown"
+    getter plugin_options : String = ""
+
+    def options : Protocol::Options
+      raw = plugin_options.empty? ? "{}" : Base64.decode_string(plugin_options)
+      Protocol::Options.from_json(raw)
+    rescue ex : ArgumentError | JSON::ParseException | JSON::SerializableError
+      raise SqlcGenCrystal::Error.new("Invalid plugin options: #{ex.message}")
+    end
+  end
+end
