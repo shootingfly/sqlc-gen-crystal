@@ -13,13 +13,115 @@ private def with_store(&)
   DB.open(single_connection_url) do |db|
     db.transaction do |tx|
       tx.connection.exec("TRUNCATE books, authors, array_values, document_values RESTART IDENTITY")
-      yield Store::Queries.new(tx.connection), db
+      yield Store::Queries.new(tx), db
       tx.rollback
     end
   end
 end
 
+private def connection_count(application_name)
+  DB.open(DATABASE_URL) do |db|
+    db.query_one("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", application_name, as: Int64)
+  end
+end
+
+private def expect_disconnected(application_name)
+  50.times do
+    return if connection_count(application_name) == 0
+    sleep 10.milliseconds
+  end
+  connection_count(application_name).should eq(0)
+end
+
 describe Store::Queries do
+  it "opens a store, returns the block value and closes its connections" do
+    application_name = "crsql_open_success_#{Random.rand(1_000_000)}"
+    result = Store.open(single_connection_url + "&application_name=#{application_name}") do |queries|
+      queries.count_authors.total.should be >= 0
+      connection_count(application_name).should eq(1)
+      :block_result
+    end
+    result.should eq(:block_result)
+    expect_disconnected(application_name)
+  end
+
+  it "closes store connections when its block raises" do
+    application_name = "crsql_open_exception_#{Random.rand(1_000_000)}"
+    expect_raises(ArgumentError, "open failed") do
+      Store.open(single_connection_url + "&application_name=#{application_name}") do |queries|
+        queries.count_authors
+        connection_count(application_name).should eq(1)
+        raise ArgumentError.new("open failed")
+      end
+    end
+    expect_disconnected(application_name)
+  end
+
+  it "commits successful transactions and rolls back exceptions and explicit rollback signals" do
+    Store.open(single_connection_url) do |queries|
+      name = "crsql_commit_#{Random.rand(1_000_000)}"
+      failure = "#{name}_failed"
+      rollback = "#{name}_rollback"
+      begin
+        result = queries.transaction do |tx|
+          tx.create_author(name: name, bio: nil)
+          :committed
+        end
+        result.should eq(:committed)
+        queries.find_author_by_name?(name: name).should_not be_nil
+        expect_raises(ArgumentError, "transaction failed") do
+          queries.transaction do |tx|
+            tx.create_author(name: failure, bio: nil)
+            raise ArgumentError.new("transaction failed")
+          end
+        end
+        queries.find_author_by_name?(name: failure).should be_nil
+        queries.transaction do |tx|
+          tx.create_author(name: rollback, bio: nil)
+          raise DB::Rollback.new
+        end.should be_nil
+        queries.find_author_by_name?(name: rollback).should be_nil
+      ensure
+        if author = queries.find_author_by_name?(name: name)
+          queries.delete_author(id: author.id)
+        end
+      end
+    end
+  end
+
+  it "supports transactions on an explicitly supplied connection" do
+    DB.open(single_connection_url) do |db|
+      db.using_connection do |connection|
+        queries = Store::Queries.new(connection)
+        before = queries.count_authors.total
+        queries.transaction do |tx|
+          tx.create_author(name: "connection rollback", bio: nil)
+          tx.count_authors.total.should eq(before + 1)
+          raise DB::Rollback.new
+        end
+        queries.count_authors.total.should eq(before)
+      end
+    end
+  end
+
+  it "uses savepoints for nested transactions without rolling back the outer work" do
+    with_store do |queries, _|
+      queries.transaction do |outer|
+        outer.create_author(name: "Keep outer", bio: nil)
+        expect_raises(ArgumentError, "nested failed") do
+          outer.transaction do |inner|
+            inner.create_author(name: "Discard inner", bio: nil)
+            raise ArgumentError.new("nested failed")
+          end
+        end
+        outer.find_author_by_name?(name: "Keep outer").should_not be_nil
+        outer.find_author_by_name?(name: "Discard inner").should be_nil
+        outer.count_authors.total.should eq(1)
+      end
+      queries.count_authors.total.should eq(1)
+    end
+  end
+
   it "reads and writes nullable values and enforces row cardinality" do
     with_store do |queries, _|
       queries.list_authors.should be_empty
@@ -177,10 +279,9 @@ describe Store::Queries do
         queries = Store::Queries.new(tx.connection)
         count = queries.count_authors.total
         count.should eq(before)
-        tx.transaction do |nested|
-          nested_queries = queries.with_transaction(nested)
+        queries.with_transaction(tx).transaction do |nested_queries|
           nested_queries.create_author(name: "Nested rollback", bio: nil)
-          nested.rollback
+          raise DB::Rollback.new
         end
         queries.count_authors.total.should eq(count)
         tx.rollback

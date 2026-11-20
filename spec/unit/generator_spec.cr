@@ -11,7 +11,7 @@ describe SqlcGenCrystal do
     source.should contain("def get_author(*, id : Int64) : GetAuthorRow")
     source.should contain("def get_author?(*, id : Int64) : GetAuthorRow?")
     source.should contain("__sqlc_rs.read(String)")
-    source.should contain("Queries.new(transaction.connection)")
+    source.should contain("Queries.new(transaction)")
   end
 
   it "rejects unsupported types with the query source" do
@@ -49,6 +49,12 @@ describe SqlcGenCrystal do
     end
     expect_raises(SqlcGenCrystal::Error, /Invalid plugin options/) do
       SqlcGenCrystal.generate(request_with("[]", %({"modul":"Typo"})))
+    end
+  end
+
+  it "reserves the transaction convenience method" do
+    expect_raises(SqlcGenCrystal::Error, /duplicated or reserved/) do
+      SqlcGenCrystal.generate(request_with(%([{"name":"Transaction","cmd":":exec","text":"DELETE FROM a"}])))
     end
   end
 

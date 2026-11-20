@@ -2,14 +2,13 @@
 
 build:
 	mkdir -p bin
-	crystal build src/cli.cr -o bin/sqlc-gen-crystal
+	crystal build src/cli.cr -o bin/crsql
 
 generate: build
-	sqlc generate
-	crystal tool format examples/postgresql/generated
+	bin/crsql generate
 
-test:
-	crystal spec spec/unit
+test: build
+	crystal spec spec/unit spec/cli
 
 integration: generate
 	crystal spec spec/integration
@@ -18,4 +17,4 @@ check: test
 	crystal tool format --check src spec examples/postgresql/generated
 
 clean:
-	rm -f bin/sqlc-gen-crystal
+	rm -f bin/crsql

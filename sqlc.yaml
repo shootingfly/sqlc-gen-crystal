@@ -2,7 +2,7 @@ version: "2"
 plugins:
   - name: crystal
     process:
-      cmd: bin/sqlc-gen-crystal
+      cmd: bin/crsql
       format: json
 sql:
   - engine: postgresql

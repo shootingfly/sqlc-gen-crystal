@@ -2,6 +2,12 @@ module SqlcGenCrystal::Names
   RESERVED       = %w(abstract alias annotation as as? asm begin break case class def do else elsif end ensure enum extend false for fun if in include instance_sizeof is_a? lib macro module next nil nil? of offsetof out pointerof private protected require rescue responds_to? return select self sizeof struct super then true type typeof uninitialized union unless until verbatim when while with yield)
   OBJECT_METHODS = %w(initialize clone dup hash inspect itself object_id tap to_s try)
 
+  def self.validate_module(name : String)
+    unless name.matches?(/\A[A-Z][A-Za-z0-9]*(::[A-Z][A-Za-z0-9]*)*\z/)
+      raise Error.new("module must be a Crystal constant path, for example MyApp::Store")
+    end
+  end
+
   def self.field(value : String, fallback : String) : String
     name = value.underscore.gsub(/[^a-z0-9_]/, "_")
     name = fallback if name.empty? || name.matches?(/\A_+\z/)

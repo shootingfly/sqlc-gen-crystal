@@ -10,7 +10,7 @@ crystal: ">= 1.22.0, < 2.0.0"
 license: MIT
 
 targets:
-  sqlc-gen-crystal:
+  crsql:
     main: src/cli.cr
 
 development_dependencies:

@@ -1,36 +1,40 @@
-# sqlc-gen-crystal
+# crsql
 
-独立开发、使用 Crystal 编写的 sqlc 代码生成插件。将 PostgreSQL 查询生成有静态类型的 Crystal 数据访问代码。
+用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL 数据访问代码。
 
-当前版本为早期实现，生成接口在 1.0 之前可能调整。项目从零实现，未使用或派生自其他 Crystal 生成插件。
+仓库和 Shard 名称仍为 `sqlc-gen-crystal`，可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
 
-## 工作方式
+## 安装
 
-```text
-数据库结构 + 查询文件 → sqlc 分析 → 本插件 → Crystal 查询代码 → crystal-db / crystal-pg
-```
-
-sqlc 负责解析和类型推导，插件负责 Crystal 类型映射、方法生成和结果读取。插件通过独立进程协议工作；配置中的 `format: json` 表示使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换请求和响应。
-
-生成器只使用 Crystal 标准库。sqlc 可以直接安装预编译可执行文件，无需 Go 开发环境。生成后的应用仅需 Crystal 数据库依赖，运行时不需要 sqlc 或本插件。
-
-## 安装插件
-
-安装 Crystal 和 [sqlc](https://docs.sqlc.dev/en/latest/overview/install.html)，然后从源码构建：
+先安装 Crystal 和 [sqlc](https://docs.sqlc.dev/en/latest/overview/install.html)，再构建命令：
 
 ```sh
 git clone https://github.com/shootingfly/sqlc-gen-crystal.git
 cd sqlc-gen-crystal
 mkdir -p bin
-crystal build src/cli.cr --release -o bin/sqlc-gen-crystal
+crystal build src/cli.cr --release -o bin/crsql
 export PATH="$PWD/bin:$PATH"
 ```
 
-插件自身没有第三方运行依赖，构建插件不需要运行 `shards install`。
+也可以通过 `shards build crsql` 构建。命令自身仅使用 Crystal 标准库，无需 Go 开发环境。应用运行时不需要 sqlc 或 crsql。
 
-## 在应用中使用
+## 三步接入
 
-在应用的 `shard.yml` 中加入驱动：
+在你的应用目录中初始化：
+
+```sh
+crsql init --module App::Store
+```
+
+默认模块名为 `App::Store`，会创建：
+
+```text
+sqlc.yaml           # 已配置 PostgreSQL 和 crsql 插件
+db/schema.sql      # 作者表的示例结构
+db/queries.sql     # 创建、读取、列表、重命名的示例查询
+```
+
+将驱动加入应用的 `shard.yml`：
 
 ```yaml
 dependencies:
@@ -39,7 +43,52 @@ dependencies:
     version: ~> 0.31.0
 ```
 
-运行 `shards install`。创建 `schema.sql`，描述数据库结构；创建 `query.sql`，存放 SQL（Structured Query Language，结构化查询语言）查询：
+然后生成代码：
+
+```sh
+shards install
+crsql generate
+```
+
+生成文件为 `src/db/queries.cr`。在 `src/app.cr` 中调用：
+
+```crystal
+require "./db/queries"
+
+App::Store.open(ENV["DATABASE_URL"]) do |queries|
+  author = queries.create_author(name: "Ada", bio: nil)
+  found = queries.get_author?(id: author.id)
+
+  queries.transaction do |tx|
+    tx.rename_author(id: author.id, name: "Ada Lovelace")
+  end
+end
+```
+
+`open` 在块结束或异常时关闭连接池，并返回块的结果。`transaction` 成功时提交，异常时回滚并继续抛出异常。块中收到的对象可以直接调用查询方法。
+
+生成流程不会创建数据库表或执行迁移；运行应用前须用项目的迁移工具创建相同结构。
+
+## 初始化与生成
+
+```sh
+crsql init                           # 默认 App::Store
+crsql init --module MyApp::Database   # 指定模块名
+crsql generate                       # 生成并格式化
+crsql generate -f config/sqlc.yaml    # 指定配置文件
+crsql --help
+crsql --version
+```
+
+`init` 不修改 `shard.yml`，也不覆盖已有结构、查询或配置文件。已有任意一种 `sqlc.yaml`、`sqlc.yml`、`sqlc.json` 时会退出并提示。若已有结构或查询文件，保留原内容，缺失的另一文件只添加注释占位，避免引入不相关的示例表；填写后再生成。
+
+`generate` 调用本机 sqlc，并仅格式化配置中 crsql 输出的 `queries.cr`，不格式化同目录的手写文件。配置内路径相对于配置文件所在目录解析。sqlc 或格式化失败时，命令返回相应退出码。缺少工具时会给出提示。
+
+从本地路径运行 `bin/crsql generate` 也可以：命令会把自身目录加入子进程的命令搜索路径，让 sqlc 找到插件。直接运行 `sqlc generate` 时仍需确保配置中的插件命令可被找到。
+
+## 编写查询
+
+在 `db/queries.sql` 中编写 SQL（Structured Query Language，结构化查询语言）：
 
 ```sql
 -- name: GetAuthor :one
@@ -51,83 +100,76 @@ VALUES (sqlc.arg(name), sqlc.narg(bio))
 RETURNING id, name, bio;
 ```
 
-创建应用的 `sqlc.yaml`：
-
-```yaml
-version: "2"
-plugins:
-  - name: crystal
-    process:
-      cmd: sqlc-gen-crystal
-      format: json
-sql:
-  - engine: postgresql
-    schema: schema.sql
-    queries: query.sql
-    codegen:
-      - plugin: crystal
-        out: src/generated
-        options:
-          module: MyApp::Store
-```
-
-执行 `sqlc generate`，然后使用生成代码：
-
-```crystal
-require "./generated/queries"
-
-DB.open(ENV["DATABASE_URL"]) do |db|
-  queries = MyApp::Store::Queries.new(db)
-  author = queries.create_author(name: "Ada", bio: nil)
-  found = queries.get_author?(id: author.id)
-end
-```
-
-示例假设 `authors.id` 为非空 `bigint`，`name` 为非空 `text`，`bio` 为可空 `text`。完整结构和查询见 [examples/postgresql](examples/postgresql)。插件不会执行数据库迁移。
-
-## 生成接口
+生成方法使用显式类型的关键字参数；结果结构按查询命名。完整示例见 [examples/postgresql](examples/postgresql)。
 
 | 标记 | 返回行为 |
 | --- | --- |
-| `:one` | `get_author` 返回结果结构；零行抛 `DB::NoResultsError`；多行报错 |
-| `:one` 的可空方法 | `get_author?` 在零行时返回 `nil`；多行仍然报错 |
+| `:one` | `get_author` 返回结果结构；零行抛 `DB::NoResultsError`，多行报错 |
+| `:one` 的可空方法 | `get_author?` 在零行时返回 `nil`，多行仍然报错 |
 | `:many` | 返回结果结构数组，零行为空数组 |
 | `:exec` | 执行并返回 `nil` |
 | `:execrows` | 返回 `Int64` 受影响行数 |
 | `:execresult` | 返回 `DB::ExecResult` |
 
-所有参数使用显式类型的关键字参数，不提供隐式默认值。结果结构按查询生成，字段按返回列顺序读取。重复字段名称自动加后缀，保留字自动加下划线。
+查询名称不能与生成器的 `transaction`、`with_transaction` 等方法冲突，冲突时会在生成阶段报错。
 
-生成代码只读取参数和结果，不管理全局连接、自动加载关联或对象状态。连接池、预处理语句和资源释放交给驱动及 `crystal-db`。
+## 连接与嵌套事务
 
-## 事务
+已有连接池时继续直接使用：
 
 ```crystal
-DB.open(ENV["DATABASE_URL"]) do |db|
-  queries = MyApp::Store::Queries.new(db)
-  db.transaction do |tx|
-    transactional = queries.with_transaction(tx)
-    author = transactional.create_author(name: "Ada", bio: nil)
-    transactional.get_author(id: author.id)
+queries = App::Store::Queries.new(db)
+queries.transaction do |tx|
+  author = tx.create_author(name: "Ada", bio: nil)
+  tx.transaction do |nested|
+    nested.rename_author(id: author.id, name: "Ada Lovelace")
   end
 end
 ```
 
-也可以直接使用 `Queries.new(tx.connection)`。事务内的查询始终使用事务连接，不重新从连接池取连接。
+嵌套事务使用保存点；内层失败被外层捕获后，外层仍可以继续操作。需要主动回滚时，在事务块中抛出 `DB::Rollback.new`，该信号由驱动处理，不会继续向外抛出。
+
+也支持接入调用方管理的事务：
+
+```crystal
+db.transaction do |tx|
+  transactional = queries.with_transaction(tx)
+  # 等价于 App::Store::Queries.new(tx)
+  transactional.transaction do |nested|
+    nested.create_author(name: "Ada", bio: nil)
+  end
+end
+```
+
+`Queries.new(tx.connection)` 仍然可以执行查询，但不携带事务对象，不能自动识别已有事务并创建嵌套保存点。需要嵌套事务时使用 `Queries.new(tx)` 或 `with_transaction(tx)`。事务查询对象仅在所属事务块内使用。
+
+## 配置与兼容
+
+`init` 创建的配置采用标准 sqlc 格式，可以直接修改结构来源、查询目录、输出目录和模块名。插件设置为：
+
+```yaml
+plugins:
+  - name: crystal
+    process:
+      cmd: crsql
+      format: json
+```
+
+这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。旧配置应把插件命令从 `sqlc-gen-crystal` 改成 `crsql`，再重新生成代码。
+
+插件选项目前只有 `module`，未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 
 ## 类型与边界
 
-支持 PostgreSQL 的整数、浮点数、布尔、文本、二进制、日期与时间，以及 `uuid`、`json`、`jsonb`、`numeric`、`interval`。生成类型与 `crystal-pg` 对齐；精确数值保留为 `PG::Numeric`，时间间隔为 `PG::Interval`。
+支持 PostgreSQL 的整数、浮点数、布尔、文本、二进制、日期与时间，以及 `uuid`、`json`、`jsonb`、`numeric`、`interval`。精确数值保留为 `PG::Numeric`，时间间隔为 `PG::Interval`。
 
-可空列使用 `T?`。支持驱动可读取的一维整数、浮点数、布尔、文本、时间和精确数值数组；元素保守地允许空值，例如 `Array(Int32?)`。数组本身可空时生成 `Array(Int32?)?`。精确的空值推导取决于 sqlc 分析结果。
+可空列使用 `T?`；一维数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
 
-当前不支持其他数据库、数据库自定义类型与枚举、类型覆盖、嵌套结果 `sqlc.embed`、动态参数列表 `sqlc.slice`、多维数组、批量操作或流式读取。遇到这些情况会报告查询文件和名称，不会静默退化类型。可以在查询中显式转换为受支持类型，或使用显式列别名。
-
-时间类型统一映射为 `Time`，但日期、无时区时间戳和带时区时间戳的数据库语义仍有区别；调用方应明确应用的时区约定。
-
-插件配置目前只支持 `module`，默认为 `DBQueries`，允许 `MyApp::Store` 这样的嵌套名称。未知配置项会报错。
+当前不支持其他数据库、自定义类型与枚举、类型覆盖、`sqlc.embed` 嵌套结果、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
 
 ## 开发与验证
+
+需要 Crystal 1.22、sqlc 和数据库测试依赖：
 
 ```sh
 shards install
@@ -136,14 +178,14 @@ make generate
 make check
 ```
 
-数据库集成测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values` 和 `document_values` 表。先用 `psql` 将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
+`make test` 包含单元测试及真实命令行的初始化、生成、格式化和错误处理测试；需要可用的 sqlc 和 Crystal 命令。
+
+数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values` 和 `document_values` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
 
 ```sh
-DATABASE_URL=postgres://localhost/sqlc_gen_crystal_test make integration
+DATABASE_URL=postgres://localhost/crsql_test make integration
 ```
 
-测试覆盖 sqlc 实际调用、生成代码编译、全部查询标记、空值、行数检查、联表、聚合、标量读写、数组、事务与资源释放。生成示例纳入版本控制，便于审查生成接口变化。持续集成会重新生成并检查差异。
+数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点。生成示例纳入版本控制，持续集成重新生成并检查差异。
 
-协议参考：[sqlc 进程插件](https://docs.sqlc.dev/en/latest/guides/plugins.html)、[官方消息定义](https://github.com/sqlc-dev/sqlc/blob/main/protos/plugin/codegen.proto)。
-
-本地验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0、PostgreSQL 14。持续集成使用 PostgreSQL 16。
+验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
