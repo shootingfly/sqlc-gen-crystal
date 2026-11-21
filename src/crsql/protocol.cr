@@ -17,6 +17,7 @@ module CrSQL::Protocol
     getter is_sqlc_slice : Bool = false
     getter embed_table : Identifier?
     getter table : Identifier?
+    getter original_name : String = ""
   end
 
   struct Table

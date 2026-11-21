@@ -145,7 +145,7 @@ module CrSQL
             origin = actual.table
             origin && origin.name == table.rel.name &&
               (origin.schema.empty? ? catalog.default_schema : origin.schema) == schema.name &&
-              expected.name == actual.name && compatible_type?(expected, actual)
+              expected.name == actual.name && (actual.original_name.empty? || actual.original_name == expected.name) && compatible_type?(expected, actual)
           end
           next unless matches
           prefix = schema.name == catalog.default_schema ? "" : Names.constant(schema.name)

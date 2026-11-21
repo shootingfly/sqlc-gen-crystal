@@ -30,10 +30,11 @@ describe "optional table result models" do
   end
 
   it "requires exact order, nullability, names and origins" do
-    ["partial", "nullable", "alias", "unknown_origin", "different_table", "reordered"].each do |change|
+    ["partial", "nullable", "alias", "unknown_origin", "different_table", "reordered", "aliased_origin"].each do |change|
       request = table_model_request
       columns = request["queries"][1]["columns"].as_a
       case change
+      when "aliased_origin"  then columns[0].as_h["original_name"] = JSON::Any.new("other_id")
       when "partial"         then columns.pop
       when "nullable"        then columns[0].as_h["not_null"] = JSON::Any.new(false)
       when "alias"           then columns[0].as_h["name"] = JSON::Any.new("other_id")
