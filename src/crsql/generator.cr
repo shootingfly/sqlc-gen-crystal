@@ -6,6 +6,7 @@ module CrSQL
     def initialize(@request : Protocol::Request)
       @options = @request.options
       @mapper = TypeMapper.new
+      @emitted_tables = {} of String => String
     end
 
     def generate : Hash(String, String)
@@ -13,6 +14,7 @@ module CrSQL
         raise Error.new("Only PostgreSQL is supported in this version")
       end
       Names.validate_module(@options.module_name)
+      @emitted_tables.clear
 
       used = Set(String).new
       models = String::Builder.new
@@ -80,11 +82,27 @@ module CrSQL
 
       row_type = "#{Names.constant(method_name)}Row"
       if returns_rows
-        models << "  struct #{row_type}\n"
-        fields.zip(types).each { |name, type| models << "    getter #{name} : #{type}\n" }
-        models << "\n    def initialize("
-        models << fields.zip(types).map { |name, type| "@#{name} : #{type}" }.join(", ")
-        models << ")\n    end\n  end\n\n"
+        shared = shared_row(query)
+        emit_model = true
+        if shared
+          row_type, identity = shared
+          if @request.queries.any? { |other| "#{Names.constant(Names.method_name(other.name))}Row" == row_type }
+            raise Error.new("Table result type #{row_type} collides with a query result type")
+          end
+          if previous = @emitted_tables[row_type]?
+            raise Error.new("Table result type #{row_type} is ambiguous") unless previous == identity
+            emit_model = false
+          else
+            @emitted_tables[row_type] = identity
+          end
+        end
+        if emit_model
+          models << "  struct #{row_type}\n"
+          fields.zip(types).each { |name, type| models << "    getter #{name} : #{type}\n" }
+          models << "\n    def initialize("
+          models << fields.zip(types).map { |name, type| "@#{name} : #{type}" }.join(", ")
+          models << ")\n    end\n  end\n\n"
+        end
       end
 
       constant = "#{method_name.upcase}_SQL"
@@ -112,6 +130,36 @@ module CrSQL
         queries << "      nil\n" if query.cmd == ":exec"
         queries << "    end\n\n"
       end
+    end
+
+    # Reuse only an entire table shape with proven column origins. Projections and
+    # outer-join nullability changes retain independent query result structures.
+    private def shared_row(query) : Tuple(String, String)?
+      return nil unless @options.emit_table_models
+      catalog = @request.catalog
+      return nil unless catalog && !query.columns.empty?
+      catalog.schemas.each do |schema|
+        schema.tables.each do |table|
+          next unless table.columns.size == query.columns.size
+          matches = table.columns.zip(query.columns).all? do |expected, actual|
+            origin = actual.table
+            origin && origin.name == table.rel.name &&
+              (origin.schema.empty? ? catalog.default_schema : origin.schema) == schema.name &&
+              expected.name == actual.name && compatible_type?(expected, actual)
+          end
+          next unless matches
+          prefix = schema.name == catalog.default_schema ? "" : Names.constant(schema.name)
+          return {"#{prefix}#{Names.constant(table.rel.name)}Row", "#{schema.name}.#{table.rel.name}"}
+        end
+      end
+      nil
+    end
+
+    private def compatible_type?(expected, actual) : Bool
+      @mapper.map(expected) == @mapper.map(actual)
+    rescue Error
+      # An explicit query cast may make an otherwise unsupported table type valid.
+      false
     end
 
     private def emit_row_method(io, name, signature, return_type, operation, constant, args, reads, result_set, row_type)

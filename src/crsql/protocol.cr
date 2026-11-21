@@ -16,6 +16,25 @@ module CrSQL::Protocol
     getter array_dims : Int32 = 0
     getter is_sqlc_slice : Bool = false
     getter embed_table : Identifier?
+    getter table : Identifier?
+  end
+
+  struct Table
+    include JSON::Serializable
+    getter rel : Identifier
+    getter columns : Array(Column) = [] of Column
+  end
+
+  struct Schema
+    include JSON::Serializable
+    getter name : String
+    getter tables : Array(Table) = [] of Table
+  end
+
+  struct Catalog
+    include JSON::Serializable
+    getter default_schema : String = "public"
+    getter schemas : Array(Schema) = [] of Schema
   end
 
   struct Parameter
@@ -48,12 +67,14 @@ module CrSQL::Protocol
 
     @[JSON::Field(key: "module")]
     getter module_name : String = "DBQueries"
+    getter emit_table_models : Bool = false
   end
 
   struct Request
     include JSON::Serializable
 
     getter settings : Settings
+    getter catalog : Catalog?
     getter queries : Array(Query) = [] of Query
     getter sqlc_version : String = "unknown"
     getter plugin_options : String = ""

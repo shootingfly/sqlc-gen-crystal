@@ -9,17 +9,7 @@ module Example::Store
     end
   end
 
-  struct CreateAuthorRow
-    getter id : Int64
-    getter name : String
-    getter bio : String?
-    getter active : Bool
-
-    def initialize(@id : Int64, @name : String, @bio : String?, @active : Bool)
-    end
-  end
-
-  struct GetAuthorRow
+  struct AuthorsRow
     getter id : Int64
     getter name : String
     getter bio : String?
@@ -37,17 +27,7 @@ module Example::Store
     end
   end
 
-  struct ListAuthorsRow
-    getter id : Int64
-    getter name : String
-    getter bio : String?
-    getter active : Bool
-
-    def initialize(@id : Int64, @name : String, @bio : String?, @active : Bool)
-    end
-  end
-
-  struct CreateBookRow
+  struct BooksRow
     getter id : Int64
     getter author_id : Int64
     getter title : String
@@ -184,29 +164,29 @@ module Example::Store
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio)\nVALUES ($1, $2)\nRETURNING id, name, bio, active"
 
-    def create_author(*, name : String, bio : String?) : CreateAuthorRow
+    def create_author(*, name : String, bio : String?) : AuthorsRow
       @db.query_one(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
-        CreateAuthorRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
       end
     end
 
-    def create_author?(*, name : String, bio : String?) : CreateAuthorRow?
+    def create_author?(*, name : String, bio : String?) : AuthorsRow?
       @db.query_one?(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
-        CreateAuthorRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
       end
     end
 
     GET_AUTHOR_SQL = "SELECT id, name, bio, active FROM authors WHERE id = $1"
 
-    def get_author(*, id : Int64) : GetAuthorRow
+    def get_author(*, id : Int64) : AuthorsRow
       @db.query_one(GET_AUTHOR_SQL, id) do |__sqlc_rs|
-        GetAuthorRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
       end
     end
 
-    def get_author?(*, id : Int64) : GetAuthorRow?
+    def get_author?(*, id : Int64) : AuthorsRow?
       @db.query_one?(GET_AUTHOR_SQL, id) do |__sqlc_rs|
-        GetAuthorRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
       end
     end
 
@@ -226,9 +206,9 @@ module Example::Store
 
     LIST_AUTHORS_SQL = "SELECT id, name, bio, active FROM authors ORDER BY id"
 
-    def list_authors : Array(ListAuthorsRow)
+    def list_authors : Array(AuthorsRow)
       @db.query_all(LIST_AUTHORS_SQL) do |__sqlc_rs|
-        ListAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
       end
     end
 
@@ -253,15 +233,15 @@ module Example::Store
 
     CREATE_BOOK_SQL = "INSERT INTO books (author_id, title)\nVALUES ($1, $2)\nRETURNING id, author_id, title"
 
-    def create_book(*, author_id : Int64, title : String) : CreateBookRow
+    def create_book(*, author_id : Int64, title : String) : BooksRow
       @db.query_one(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
-        CreateBookRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
       end
     end
 
-    def create_book?(*, author_id : Int64, title : String) : CreateBookRow?
+    def create_book?(*, author_id : Int64, title : String) : BooksRow?
       @db.query_one?(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
-        CreateBookRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
       end
     end
 
