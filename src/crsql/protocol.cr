@@ -65,6 +65,7 @@ module CrSQL::Protocol
     getter columns : Array(Column) = [] of Column
     getter params : Array(Parameter) = [] of Parameter
     getter filename : String = ""
+    getter insert_into_table : Identifier?
   end
 
   struct Settings

@@ -79,3 +79,29 @@ CREATE TABLE presence_samples (
 COMMENT ON TABLE presence_samples IS '存在标识样本表';
 COMMENT ON COLUMN presence_samples.active IS '启用状态';
 COMMENT ON COLUMN presence_samples.note IS '备注';
+
+CREATE TABLE array_samples (
+  id bigint PRIMARY KEY,
+  matrix integer[][],
+  cube text[][][],
+  statuses author_status[][],
+  uuids uuid[],
+  data bytea,
+  payload jsonb,
+  amount numeric,
+  duration interval,
+  moment timestamptz,
+  enabled boolean
+);
+
+COMMENT ON TABLE array_samples IS '数组导入样本表';
+COMMENT ON COLUMN array_samples.matrix IS '数字矩阵';
+COMMENT ON COLUMN array_samples.cube IS '文本立方';
+COMMENT ON COLUMN array_samples.statuses IS '状态矩阵';
+COMMENT ON COLUMN array_samples.uuids IS '唯一标识列表';
+COMMENT ON COLUMN array_samples.data IS '二进制内容';
+COMMENT ON COLUMN array_samples.payload IS '文档内容';
+COMMENT ON COLUMN array_samples.amount IS '金额';
+COMMENT ON COLUMN array_samples.duration IS '时间间隔';
+COMMENT ON COLUMN array_samples.moment IS '发生时间';
+COMMENT ON COLUMN array_samples.enabled IS '启用状态';

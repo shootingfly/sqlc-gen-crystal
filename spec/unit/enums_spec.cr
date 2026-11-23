@@ -35,6 +35,12 @@ describe "database enums" do
     expect_raises(CrSQL::Error, /has no labels/) { generated_source(enum_request(labels: [] of String)) }
   end
 
+  it "rejects enum names that would shadow an emitted array decoding helper" do
+    request = JSON.parse(enum_request("array_buffer"))
+    request["queries"][0]["columns"].as_a << JSON.parse(%({"name":"items","type":{"name":"int4"},"is_array":true,"array_dims":1}))
+    expect_raises(CrSQL::Error, /conflicting Crystal constant ArrayBuffer/) { generated_source(request.to_json) }
+  end
+
   it "lets a type override take precedence over enum generation" do
     request = JSON.parse(enum_request)
     request.as_h["plugin_options"] = JSON::Any.new(Base64.strict_encode({overrides: [{db_type: "public.status", crystal_type: "String"}]}.to_json))

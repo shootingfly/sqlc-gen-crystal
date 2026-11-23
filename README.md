@@ -107,9 +107,14 @@ RETURNING id, name, bio;
 | `:one` | `get_author` 返回结果结构；零行抛 `DB::NoResultsError`，多行报错 |
 | `:one` 的可空方法 | `get_author?` 在零行时返回 `nil`，多行仍然报错 |
 | `:many` | 返回结果结构数组，零行为空数组 |
+| `:many` 的块形式 | 逐行传入结果结构，避免构造整个结果数组 |
 | `:exec` | 执行并返回 `nil` |
 | `:execrows` | 返回 `Int64` 受影响行数 |
 | `:execresult` | 返回 `DB::ExecResult` |
+| `:batchone` | 每份参数读取一行，返回结果数组；带 `?` 的方法允许某份参数查不到记录 |
+| `:batchmany` | 每份参数读取多行，返回分组数组 |
+| `:batchexec` | 逐份执行，返回每次的 `DB::ExecResult` |
+| `:copyfrom` | 使用 PostgreSQL `COPY FROM STDIN` 导入，返回服务器实际插入行数 |
 
 查询名称不能与生成器的 `transaction`、`with_transaction` 等方法冲突，冲突时会在生成阶段报错。
 
@@ -161,7 +166,7 @@ plugins:
 
 ## 数据库枚举与类型覆盖
 
-PostgreSQL 枚举会自动生成 Crystal 枚举，保留数据库的原始标签，支持可空值和一维枚举数组。例如 `author_status` 生成 `AuthorStatus`，可直接作为查询参数传入：
+PostgreSQL 枚举会自动生成 Crystal 枚举，保留数据库的原始标签，支持可空值及一至六维枚举数组。例如 `author_status` 生成 `AuthorStatus`，可直接作为查询参数传入：
 
 ```crystal
 status = App::Store::AuthorStatus::Draft
@@ -203,13 +208,29 @@ LEFT JOIN books b ON b.author_id = a.id;
 
 当前 sqlc 未在插件消息中区分连接两侧的可空性，因此内连接也保守生成可空记录。嵌套表需要至少一列声明为非空，用来可靠判断关联是否存在。命名、自连接及更多边界见 [嵌套查询结果](docs/embedding.md)。
 
+## 动态列表、逐行读取与批量操作
+
+`sqlc.slice('ids')` 可以用于 `IN` 动态列表。生成器扩展占位符并重编号，所有值仍通过驱动绑定；空列表报错。PostgreSQL 原生的 `ANY` 数组参数也继续支持，并允许传空数组。
+
+`:many` 查询可以直接带块调用：
+
+```crystal
+queries.list_authors do |author|
+  puts author.name
+end
+```
+
+批量标记生成有类型的参数记录，支持数组和其他可枚举输入。批量查询按输入顺序逐条执行，遇错即停；需要整体回滚时放进 `transaction`。大批量新增使用 `:copyfrom`，它采用真正的导入协议，并自动使用事务或保存点。
+
+查询写法、参数记录、返回类型和事务边界见 [动态列表、逐行读取与批量操作](docs/advanced.md)。完整能力和差异见 [PostgreSQL 支持清单](docs/support.md)。
+
 ## 类型与边界
 
 支持 PostgreSQL 的整数、浮点数、布尔、文本、二进制、日期与时间，以及 `uuid`、`json`、`jsonb`、`numeric`、`interval`。精确数值保留为 `PG::Numeric`，时间间隔为 `PG::Interval`。
 
-可空列使用 `T?`；一维数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
+可空列使用 `T?`；数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。支持一至六维的已支持元素类型及枚举数组，包括 `uuid` 数组；二维整数数组生成 `Array(Array(Int32?))`。读取检查维数和下界，空数组仍可读取。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
 
-数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前不支持其他数据库、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
+数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前仅支持 PostgreSQL；部分扩展类型及数组元素仍需转换器或显式类型转换。生成器不管理全局连接、自动关联加载或对象状态。
 
 ## 开发与验证
 
@@ -224,13 +245,15 @@ make check
 
 `make test` 包含单元测试及真实命令行的初始化、生成、格式化和错误处理测试；需要可用的 sqlc 和 Crystal 命令。
 
-数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values`、`typed_records` 和 `presence_samples` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
+数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values`、`typed_records`、`presence_samples` 和 `array_samples` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
 
 ```sh
 DATABASE_URL=postgres://localhost/crsql_test make integration
 ```
 
 数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点，也覆盖枚举标签、枚举数组、类型覆盖和读写转换器，以及嵌套记录的内连接、左/右/全外连接和自连接。生成示例纳入版本控制，持续集成重新生成并检查差异。
+
+新增覆盖动态列表重编号、批量行数检查、逐行读取的提前退出、导入失败回滚与连接复用、触发器影响行数，以及多维数组和唯一标识数组的读写。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 

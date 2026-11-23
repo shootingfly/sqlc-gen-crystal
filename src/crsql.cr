@@ -5,6 +5,7 @@ require "./crsql/protocol"
 require "./crsql/names"
 require "./crsql/enums"
 require "./crsql/type_mapper"
+require "./crsql/sql"
 require "./crsql/generator"
 
 module CrSQL

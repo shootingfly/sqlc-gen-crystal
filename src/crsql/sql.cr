@@ -1,0 +1,135 @@
+module CrSQL
+  # Tokenize only what code generation needs, preserving byte offsets in the SQL.
+  # Quoted text and comments must never be mistaken for parameter placeholders.
+  module SQL
+    record Token, text : String, offset : Int32, size : Int32 do
+      def parameter : Int32?
+        text.matches?(/\A\$[0-9]+\z/) ? text[1..].to_i : nil
+      end
+
+      def identifier : String
+        text.starts_with?('"') ? text[1...-1].gsub("\"\"", "\"") : text.downcase
+      end
+    end
+
+    def self.tokens(text : String) : Array(Token)
+      tokens = [] of Token
+      index = 0
+      while index < text.bytesize
+        start = index
+        byte = text.byte_at(index)
+        if byte.chr.ascii_whitespace?
+          index += 1
+        elsif byte == 45 && index + 1 < text.bytesize && text.byte_at(index + 1) == 45
+          index = text.byte_index('\n', index) || text.bytesize
+        elsif byte == 47 && index + 1 < text.bytesize && text.byte_at(index + 1) == 42
+          depth = 1
+          index += 2
+          while index < text.bytesize && depth > 0
+            if text.byte_at(index) == 47 && index + 1 < text.bytesize && text.byte_at(index + 1) == 42
+              depth += 1
+              index += 2
+            elsif text.byte_at(index) == 42 && index + 1 < text.bytesize && text.byte_at(index + 1) == 47
+              depth -= 1
+              index += 2
+            else
+              index += 1
+            end
+          end
+          raise Error.new("Unterminated SQL comment") unless depth == 0
+        elsif byte == 39 || byte == 34
+          quote = byte
+          escaped = quote == 39 && start > 0 && {'e', 'E'}.includes?(text.byte_at(start - 1).chr)
+          index += 1
+          closed = false
+          while index < text.bytesize
+            current = text.byte_at(index)
+            index += 1
+            if escaped && current == 92
+              index += 1 if index < text.bytesize
+            elsif current == quote
+              if index < text.bytesize && text.byte_at(index) == quote
+                index += 1
+              else
+                closed = true
+                break
+              end
+            end
+          end
+          raise Error.new("Unterminated SQL quoted value") unless closed
+          tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
+        elsif byte == 36 && (match = /\A\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/.match(text.byte_slice(index)))
+          delimiter = match[0]
+          finish = text.byte_index(delimiter, index + delimiter.bytesize) || raise Error.new("Unterminated SQL dollar quote")
+          index = finish + delimiter.bytesize
+          tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
+        elsif match = /\A(?:\$[0-9]+|[\p{L}_][\p{L}\p{N}_$]*)/.match(text.byte_slice(index))
+          index += match[0].bytesize
+          tokens << Token.new(match[0], start, index - start)
+        else
+          index += 1
+          tokens << Token.new(text.byte_slice(start, 1), start, 1)
+        end
+      end
+      tokens
+    end
+
+    record CopyPlan, statement : String, parameters : Array(Int32)
+
+    def self.copy_plan(query : Protocol::Query, default_schema : String) : CopyPlan
+      origin = query.insert_into_table || raise Error.new(":copyfrom requires an INSERT target")
+      parts = tokens(query.text).map(&.text)
+      index = 0
+      take = ->(expected : String) {
+        actual = parts[index]?
+        raise Error.new(":copyfrom supports INSERT INTO table (columns) VALUES (parameters) only") unless actual && actual.upcase == expected
+        index += 1
+      }
+      take.call("INSERT")
+      take.call("INTO")
+      target = [] of String
+      while value = parts[index]?
+        break if value == "("
+        target << value
+        index += 1
+      end
+      schema = origin.schema.empty? ? default_schema : origin.schema
+      actual_target = target.reject { |value| value == "." }.map { |value| Token.new(value, 0, 0).identifier }
+      valid_target = actual_target == [origin.name] || actual_target == [schema, origin.name]
+      raise Error.new("Unexpected :copyfrom target") unless valid_target
+      take.call("(")
+      columns = [] of String
+      loop do
+        value = parts[index]? || raise Error.new("Missing :copyfrom column")
+        unless value.starts_with?('"') || value.matches?(/\A[\p{L}_][\p{L}\p{N}_$]*\z/)
+          raise Error.new("Invalid :copyfrom column")
+        end
+        columns << Token.new(value, 0, 0).identifier
+        index += 1
+        break unless parts[index]? == ","
+        index += 1
+      end
+      take.call(")")
+      take.call("VALUES")
+      take.call("(")
+      parameters = [] of Int32
+      loop do
+        value = parts[index]? || raise Error.new("Missing :copyfrom parameter")
+        number = Token.new(value, 0, 0).parameter || raise Error.new(":copyfrom values must be direct parameters; use ordinary INSERT for expressions or casts")
+        raise Error.new("Unknown :copyfrom parameter #{number}") unless query.params.any? { |param| param.number == number }
+        parameters << number
+        index += 1
+        break unless parts[index]? == ","
+        index += 1
+      end
+      take.call(")")
+      index += 1 if parts[index]? == ";"
+      unless index == parts.size && columns.size == parameters.size && columns.uniq.size == columns.size
+        raise Error.new(":copyfrom requires one VALUES row and cannot use expressions, conflicts or RETURNING")
+      end
+      quote = ->(value : String) { "\"#{value.gsub("\"", "\"\"")}\"" }
+      statement = "COPY #{quote.call(schema)}.#{quote.call(origin.name)} (#{columns.map { |value| quote.call(value) }.join(", ")}) FROM STDIN"
+      CopyPlan.new(statement, parameters)
+    end
+  end
+end

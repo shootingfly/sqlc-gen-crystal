@@ -125,3 +125,49 @@ ORDER BY a.id NULLS LAST, b.id NULLS LAST;
 SELECT sqlc.embed(p), 17::integer AS marker
 FROM authors a LEFT JOIN presence_samples p ON p.active = false
 ORDER BY a.id;
+
+-- name: FindAuthorsByList :many
+SELECT id, name FROM authors
+WHERE name <> sqlc.arg(excluded) AND id IN (sqlc.slice('ids'))
+  AND (name IN (sqlc.slice('names')) OR id IN (sqlc.slice('ids')))
+  AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */
+ORDER BY id;
+
+-- name: DeleteAuthorsByList :execrows
+DELETE FROM authors WHERE id IN (sqlc.slice('ids')) AND name <> sqlc.arg(excluded);
+
+-- name: BatchCreateAuthors :batchone
+INSERT INTO authors (name, bio) VALUES (sqlc.arg(name), sqlc.narg(bio)) RETURNING *;
+
+-- name: BatchFindAuthors :batchone
+SELECT id, name FROM authors WHERE name = sqlc.arg(name);
+
+-- name: BatchListAuthors :batchmany
+SELECT id, name FROM authors WHERE id >= sqlc.arg(min_id) ORDER BY id;
+
+-- name: BatchRenameAuthors :batchexec
+UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id);
+
+-- name: BatchAuthorsByList :batchmany
+SELECT id, name FROM authors WHERE id IN (sqlc.slice('ids')) ORDER BY id;
+
+-- name: CopyAuthors :copyfrom
+INSERT INTO authors (name, bio) VALUES (sqlc.arg(name), sqlc.narg(bio));
+
+-- name: CopyArraySamples :copyfrom
+INSERT INTO array_samples (id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled)
+VALUES (sqlc.arg(id), sqlc.narg(matrix), sqlc.narg(cube), sqlc.narg(statuses), sqlc.narg(uuids),
+        sqlc.narg(data), sqlc.narg(payload), sqlc.narg(amount), sqlc.narg(duration), sqlc.narg(moment), sqlc.narg(enabled));
+
+-- name: GetArraySample :one
+SELECT * FROM array_samples WHERE id = sqlc.arg(id);
+
+-- name: SaveArraySample :one
+INSERT INTO array_samples (id, matrix, cube, statuses, uuids)
+VALUES (sqlc.arg(id), sqlc.narg(matrix), sqlc.narg(cube), sqlc.narg(statuses), sqlc.narg(uuids))
+ON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids
+RETURNING *;
+
+-- name: ListNestedArraySamples :many
+SELECT sqlc.embed(a), sqlc.embed(s)
+FROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id;
