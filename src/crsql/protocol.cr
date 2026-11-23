@@ -4,6 +4,9 @@ module CrSQL::Protocol
 
     getter name : String = ""
     getter schema : String = ""
+
+    def initialize(@name : String = "", @schema : String = "")
+    end
   end
 
   struct Column

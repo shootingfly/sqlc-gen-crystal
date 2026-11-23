@@ -22,3 +22,8 @@ SELECT * FROM typed_records ORDER BY id;
 -- name: SetStatus :execrows
 UPDATE typed_records SET status = sqlc.arg(status), optional_status = sqlc.narg(optional_status)
 WHERE id = sqlc.arg(id);
+
+-- name: ListNestedTypedRecords :many
+SELECT sqlc.embed(a), sqlc.embed(t), count(t.id) OVER () AS total
+FROM authors a LEFT JOIN typed_records t ON t.external_id = a.id
+ORDER BY a.id;

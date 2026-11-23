@@ -107,6 +107,25 @@ module Example::TypedStore
     end
   end
 
+  struct AuthorsRow
+    getter id : ::Example::Identifier
+    getter name : String
+    getter bio : String?
+    getter active : Bool
+
+    def initialize(@id : ::Example::Identifier, @name : String, @bio : String?, @active : Bool)
+    end
+  end
+
+  struct ListNestedTypedRecordsRow
+    getter authors : AuthorsRow?
+    getter typed_records : TypedRecordsRow?
+    getter total : ::Example::Identifier
+
+    def initialize(@authors : AuthorsRow?, @typed_records : TypedRecordsRow?, @total : ::Example::Identifier)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -166,6 +185,39 @@ module Example::TypedStore
       end
     end
 
+    private def __crsql_read_authors_row(rs : DB::ResultSet) : AuthorsRow?
+      __value_0 = rs.read(Int64?)
+      __value_1 = rs.read(String?)
+      __value_2 = rs.read(String?)
+      __value_3 = rs.read(Bool?)
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil? && __value_2.nil? && __value_3.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.authors")
+      end
+      AuthorsRow.new(::Example::IdentifierConverter.from_db(__value_0.not_nil!), __value_1.not_nil!, __value_2, __value_3.not_nil!)
+    end
+
+    private def __crsql_read_typed_records_row(rs : DB::ResultSet) : TypedRecordsRow?
+      __value_0 = rs.read(Int64?)
+      __value_1 = rs.read(Int64?)
+      __value_2 = rs.read(Int64?)
+      __value_3 = rs.read(String?)
+      __value_4 = rs.read(String?)
+      __value_5 = rs.read(Bytes?)
+      __value_6 = rs.read(String?)
+      __value_7 = rs.read(String?)
+      __value_8 = rs.read(PG::Numeric?)
+      __value_9 = rs.read(PG::Numeric?)
+      __value_10 = rs.read(JSON::Any?)
+      __value_11 = rs.read(Array(Int32?)?)
+      __value_12 = rs.read(String?)
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil? && __value_2.nil? && __value_3.nil? && __value_4.nil? && __value_5.nil? && __value_6.nil? && __value_7.nil? && __value_8.nil? && __value_9.nil? && __value_10.nil? && __value_11.nil? && __value_12.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.typed_records")
+      end
+      TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__value_0.not_nil!), ::Example::ExternalIdConverter.from_db(__value_1.not_nil!), __crsql_from_db(__value_2, ::Example::IdentifierConverter), AuthorStatus.from_db(__value_3.not_nil!), __crsql_from_db(__value_4, AuthorStatus), __crsql_enum_array(__value_5, AuthorStatus), AuditAuthorStatus.from_db(__value_6.not_nil!), __value_7.not_nil!, ::Example::DecimalConverter.from_db(__value_8.not_nil!), __crsql_from_db(__value_9, ::Example::DecimalConverter), __crsql_from_db(__value_10, ::Example::DocumentConverter), __crsql_from_db(__value_11, ::Example::NumberListConverter), __crsql_from_db(__value_12, ::Example::EmailConverter))
+    end
+
     CREATE_TYPED_RECORD_SQL = "INSERT INTO typed_records (\n  external_id, parent_id, status, optional_status, statuses, audit_status, raw_status,\n  amount, optional_amount, payload, numbers, email\n)\nVALUES (\n  $1, $2, $3, $4,\n  $5, $6, $7, $8,\n  $9, $10, $11, $12\n)\nRETURNING id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email"
 
     def create_typed_record(*, external_id : ::Example::ExternalId, parent_id : ::Example::Identifier?, status : AuthorStatus, optional_status : AuthorStatus?, statuses : Array(AuthorStatus?)?, audit_status : AuditAuthorStatus, raw_status : String, amount : ::Example::DecimalValue, optional_amount : ::Example::DecimalValue?, payload : ::Example::Document?, numbers : ::Example::NumberList?, email : ::Example::Email?) : TypedRecordsRow
@@ -220,6 +272,14 @@ module Example::TypedStore
 
     def set_status(*, status : AuthorStatus, optional_status : AuthorStatus?, id : ::Example::RecordId) : Int64
       @db.exec(SET_STATUS_SQL, status.to_db, optional_status.try(&.to_db), ::Example::RecordIdConverter.to_db(id)).rows_affected
+    end
+
+    LIST_NESTED_TYPED_RECORDS_SQL = "SELECT a.id, a.name, a.bio, a.active, t.id, t.external_id, t.parent_id, t.status, t.optional_status, t.statuses, t.audit_status, t.raw_status, t.amount, t.optional_amount, t.payload, t.numbers, t.email, count(t.id) OVER () AS total\nFROM authors a LEFT JOIN typed_records t ON t.external_id = a.id\nORDER BY a.id"
+
+    def list_nested_typed_records : Array(ListNestedTypedRecordsRow)
+      @db.query_all(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
+        ListNestedTypedRecordsRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_typed_records_row(__sqlc_rs), ::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)))
+      end
     end
   end
 end

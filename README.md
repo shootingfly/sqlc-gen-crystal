@@ -188,13 +188,28 @@ options:
 
 配置字段、数组规则、转换器完整示例及限制见 [数据库枚举与类型覆盖](docs/types.md)。
 
+## 联表嵌套结果
+
+使用 `sqlc.embed` 将整张表的字段读取为嵌套记录：
+
+```sql
+-- name: ListAuthorBooks :many
+SELECT sqlc.embed(a), sqlc.embed(b)
+FROM authors a
+LEFT JOIN books b ON b.author_id = a.id;
+```
+
+生成结果提供 `authors : AuthorsRow?` 和 `books : BooksRow?`。没有匹配图书时，`books` 为 `nil`；有关联记录时，记录内部保留原表的字段可空性。枚举、数组和类型覆盖同样生效。
+
+当前 sqlc 未在插件消息中区分连接两侧的可空性，因此内连接也保守生成可空记录。嵌套表需要至少一列声明为非空，用来可靠判断关联是否存在。命名、自连接及更多边界见 [嵌套查询结果](docs/embedding.md)。
+
 ## 类型与边界
 
 支持 PostgreSQL 的整数、浮点数、布尔、文本、二进制、日期与时间，以及 `uuid`、`json`、`jsonb`、`numeric`、`interval`。精确数值保留为 `PG::Numeric`，时间间隔为 `PG::Interval`。
 
 可空列使用 `T?`；一维数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
 
-数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前不支持其他数据库、`sqlc.embed` 嵌套结果、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
+数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前不支持其他数据库、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
 
 ## 开发与验证
 
@@ -209,13 +224,13 @@ make check
 
 `make test` 包含单元测试及真实命令行的初始化、生成、格式化和错误处理测试；需要可用的 sqlc 和 Crystal 命令。
 
-数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values` 和 `typed_records` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
+数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values`、`typed_records` 和 `presence_samples` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
 
 ```sh
 DATABASE_URL=postgres://localhost/crsql_test make integration
 ```
 
-数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点，也覆盖枚举标签、枚举数组、类型覆盖和读写转换器。生成示例纳入版本控制，持续集成重新生成并检查差异。
+数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点，也覆盖枚举标签、枚举数组、类型覆盖和读写转换器，以及嵌套记录的内连接、左/右/全外连接和自连接。生成示例纳入版本控制，持续集成重新生成并检查差异。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 
@@ -225,3 +240,4 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 启用后，同一张表的完整结果使用稳定的表名类型，例如 `UsersRow`，列表、单行、插入和更新查询共享该类型。
 生成器核对字段来源、顺序、名称、读取类型、转换器及可空性；部分投影、表达式和外连接导致可空性变化时保留查询专属类型。
 非默认模式的表使用模式名前缀，类型名称冲突会明确报错。方法参数和单行结果的数量检查保持原有行为。
+`sqlc.embed` 始终生成稳定的表记录，不需要开启此选项；开启后，可兼容的完整表结果会与嵌套记录共用同一个类型。

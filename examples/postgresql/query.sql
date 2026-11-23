@@ -95,3 +95,33 @@ SELECT
   sqlc.arg(timestamp_values)::timestamp[] AS timestamp_values,
   sqlc.arg(zoned_values)::timestamptz[] AS zoned_values,
   sqlc.arg(numeric_values)::numeric[] AS numeric_values;
+
+-- name: ListNestedAuthorBooks :many
+SELECT 41::integer AS before_marker, sqlc.embed(a), sqlc.embed(b), 99::integer AS marker
+FROM authors a LEFT JOIN books b ON b.author_id = a.id
+ORDER BY a.id, b.id;
+
+-- name: GetNestedAuthorBook :one
+SELECT sqlc.embed(a), sqlc.embed(b)
+FROM authors a INNER JOIN books b ON b.author_id = a.id
+WHERE b.id = sqlc.arg(id);
+
+-- name: ListNestedSelfJoin :many
+SELECT sqlc.embed(a), sqlc.embed(other)
+FROM authors a LEFT JOIN authors other ON other.id = a.id + 1
+ORDER BY a.id;
+
+-- name: ListNestedRightJoin :many
+SELECT sqlc.embed(a), sqlc.embed(b)
+FROM authors a RIGHT JOIN books b ON a.id = -b.author_id
+ORDER BY b.id;
+
+-- name: ListNestedFullJoin :many
+SELECT sqlc.embed(a), sqlc.embed(b)
+FROM authors a FULL JOIN books b ON a.id = -b.author_id
+ORDER BY a.id NULLS LAST, b.id NULLS LAST;
+
+-- name: ListNestedPresence :many
+SELECT sqlc.embed(p), 17::integer AS marker
+FROM authors a LEFT JOIN presence_samples p ON p.active = false
+ORDER BY a.id;

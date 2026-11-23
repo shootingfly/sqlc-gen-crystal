@@ -137,6 +137,64 @@ module Example::Store
     end
   end
 
+  struct ListNestedAuthorBooksRow
+    getter before_marker : Int32
+    getter authors : AuthorsRow?
+    getter books : BooksRow?
+    getter marker : Int32
+
+    def initialize(@before_marker : Int32, @authors : AuthorsRow?, @books : BooksRow?, @marker : Int32)
+    end
+  end
+
+  struct GetNestedAuthorBookRow
+    getter authors : AuthorsRow?
+    getter books : BooksRow?
+
+    def initialize(@authors : AuthorsRow?, @books : BooksRow?)
+    end
+  end
+
+  struct ListNestedSelfJoinRow
+    getter authors : AuthorsRow?
+    getter authors_2 : AuthorsRow?
+
+    def initialize(@authors : AuthorsRow?, @authors_2 : AuthorsRow?)
+    end
+  end
+
+  struct ListNestedRightJoinRow
+    getter authors : AuthorsRow?
+    getter books : BooksRow?
+
+    def initialize(@authors : AuthorsRow?, @books : BooksRow?)
+    end
+  end
+
+  struct ListNestedFullJoinRow
+    getter authors : AuthorsRow?
+    getter books : BooksRow?
+
+    def initialize(@authors : AuthorsRow?, @books : BooksRow?)
+    end
+  end
+
+  struct PresenceSamplesRow
+    getter active : Bool
+    getter note : String?
+
+    def initialize(@active : Bool, @note : String?)
+    end
+  end
+
+  struct ListNestedPresenceRow
+    getter presence_samples : PresenceSamplesRow?
+    getter marker : Int32
+
+    def initialize(@presence_samples : PresenceSamplesRow?, @marker : Int32)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -160,6 +218,39 @@ module Example::Store
       context.transaction do |transaction|
         yield Queries.new(transaction)
       end
+    end
+
+    private def __crsql_read_authors_row(rs : DB::ResultSet) : AuthorsRow?
+      __value_0 = rs.read(Int64?)
+      __value_1 = rs.read(String?)
+      __value_2 = rs.read(String?)
+      __value_3 = rs.read(Bool?)
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil? && __value_2.nil? && __value_3.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.authors")
+      end
+      AuthorsRow.new(__value_0.not_nil!, __value_1.not_nil!, __value_2, __value_3.not_nil!)
+    end
+
+    private def __crsql_read_books_row(rs : DB::ResultSet) : BooksRow?
+      __value_0 = rs.read(Int64?)
+      __value_1 = rs.read(Int64?)
+      __value_2 = rs.read(String?)
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil? && __value_2.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.books")
+      end
+      BooksRow.new(__value_0.not_nil!, __value_1.not_nil!, __value_2.not_nil!)
+    end
+
+    private def __crsql_read_presence_samples_row(rs : DB::ResultSet) : PresenceSamplesRow?
+      __value_0 = rs.read(Bool?)
+      __value_1 = rs.read(String?)
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.presence_samples")
+      end
+      PresenceSamplesRow.new(__value_0.not_nil!, __value_1)
     end
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio)\nVALUES ($1, $2)\nRETURNING id, name, bio, active"
@@ -370,6 +461,60 @@ module Example::Store
     def round_trip_arrays?(*, small_values : Array(Int16?), big_values : Array(Int64?), real_values : Array(Float32?), double_values : Array(Float64?), bool_values : Array(Bool?), text_values : Array(String?), date_values : Array(Time?), timestamp_values : Array(Time?), zoned_values : Array(Time?), numeric_values : Array(PG::Numeric?)) : RoundTripArraysRow?
       @db.query_one?(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
         RoundTripArraysRow.new(__sqlc_rs.read(Array(Int16?)), __sqlc_rs.read(Array(Int64?)), __sqlc_rs.read(Array(Float32?)), __sqlc_rs.read(Array(Float64?)), __sqlc_rs.read(Array(Bool?)), __sqlc_rs.read(Array(String?)), __sqlc_rs.read(Array(Time?)), __sqlc_rs.read(Array(Time?)), __sqlc_rs.read(Array(Time?)), __sqlc_rs.read(Array(PG::Numeric?)))
+      end
+    end
+
+    LIST_NESTED_AUTHOR_BOOKS_SQL = "SELECT 41::integer AS before_marker, a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title, 99::integer AS marker\nFROM authors a LEFT JOIN books b ON b.author_id = a.id\nORDER BY a.id, b.id"
+
+    def list_nested_author_books : Array(ListNestedAuthorBooksRow)
+      @db.query_all(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+        ListNestedAuthorBooksRow.new(__sqlc_rs.read(Int32), __crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs), __sqlc_rs.read(Int32))
+      end
+    end
+
+    GET_NESTED_AUTHOR_BOOK_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a INNER JOIN books b ON b.author_id = a.id\nWHERE b.id = $1"
+
+    def get_nested_author_book(*, id : Int64) : GetNestedAuthorBookRow
+      @db.query_one(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
+        GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      end
+    end
+
+    def get_nested_author_book?(*, id : Int64) : GetNestedAuthorBookRow?
+      @db.query_one?(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
+        GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      end
+    end
+
+    LIST_NESTED_SELF_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, other.id, other.name, other.bio, other.active\nFROM authors a LEFT JOIN authors other ON other.id = a.id + 1\nORDER BY a.id"
+
+    def list_nested_self_join : Array(ListNestedSelfJoinRow)
+      @db.query_all(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
+        ListNestedSelfJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_authors_row(__sqlc_rs))
+      end
+    end
+
+    LIST_NESTED_RIGHT_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a RIGHT JOIN books b ON a.id = -b.author_id\nORDER BY b.id"
+
+    def list_nested_right_join : Array(ListNestedRightJoinRow)
+      @db.query_all(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
+        ListNestedRightJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      end
+    end
+
+    LIST_NESTED_FULL_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a FULL JOIN books b ON a.id = -b.author_id\nORDER BY a.id NULLS LAST, b.id NULLS LAST"
+
+    def list_nested_full_join : Array(ListNestedFullJoinRow)
+      @db.query_all(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
+        ListNestedFullJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      end
+    end
+
+    LIST_NESTED_PRESENCE_SQL = "SELECT p.active, p.note, 17::integer AS marker\nFROM authors a LEFT JOIN presence_samples p ON p.active = false\nORDER BY a.id"
+
+    def list_nested_presence : Array(ListNestedPresenceRow)
+      @db.query_all(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
+        ListNestedPresenceRow.new(__crsql_read_presence_samples_row(__sqlc_rs), __sqlc_rs.read(Int32))
       end
     end
   end
