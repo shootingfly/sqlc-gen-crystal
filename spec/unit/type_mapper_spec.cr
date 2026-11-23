@@ -22,8 +22,10 @@ describe CrSQL::TypeMapper do
     mapper.map(column("int4", true, true, 1)).should eq("Array(Int32?)?")
   end
 
-  it "rejects multidimensional arrays" do
-    expect_raises(CrSQL::Error, /Multidimensional/) { mapper.map(column("int4", false, true, 2)) }
+  it "models declared array dimensions with nullable leaves and checks PostgreSQL's limit" do
+    mapper.map(column("int4", false, true, 2)).should eq("Array(Array(Int32?))")
+    mapper.map(column("uuid", true, true, 3)).should eq("Array(Array(Array(UUID?)))?")
+    expect_raises(CrSQL::Error, /six dimensions/) { mapper.map(column("int4", false, true, 7)) }
   end
 
   it "serializes structured document parameters for the driver" do

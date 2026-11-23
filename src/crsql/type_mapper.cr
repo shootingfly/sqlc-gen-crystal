@@ -28,6 +28,7 @@ module CrSQL
     getter enums : Enums
     getter uses_converters = false
     getter uses_enum_arrays = false
+    getter uses_arrays = false
     @default_schema : String
     @overrides : Array(Protocol::TypeOverride)
 
@@ -43,20 +44,39 @@ module CrSQL
     end
 
     def read(column : Protocol::Column, result_set : String) : String
-      mapping = resolve(column)
-      value = "#{result_set}.read(#{nullable(mapping.read_type, column)})"
-      decode(column, value)
+      value = raw_read(column, result_set)
+      decode(column, value, result_set: result_set)
     end
 
-    def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil) : String
+    def raw_type(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
       mapping = resolve(column, table)
+      native_array?(column, mapping) ? "Bytes" : mapping.read_type
+    end
+
+    def raw_read(column : Protocol::Column, result_set : String, table : Protocol::Identifier? = nil, *, optional = !column.not_null) : String
+      type = raw_type(column, table)
+      if column.is_array && type == "Bytes"
+        @uses_arrays = true
+        read = "#{result_set}.as(PG::ResultSet).__crsql_read_array"
+        optional ? read : "#{read}.not_nil!"
+      else
+        "#{result_set}.read(#{optional ? "#{type}?" : type})"
+      end
+    end
+
+    def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil, *, result_set : String = "rs") : String
+      mapping = resolve(column, table)
+      if native_array?(column, mapping)
+        @uses_arrays = true
+        value = "__crsql_array(#{value}, #{mapping.read_type}, #{Math.max(column.array_dims, 1)}, #{result_set}.statement.connection.as(PG::Connection))"
+      end
       if converter = mapping.converter
         @uses_converters = true
         column.not_null ? "#{converter}.from_db(#{value})" : "__crsql_from_db(#{value}, #{converter})"
       elsif enum_name = mapping.enum_name
         if mapping.array
           @uses_enum_arrays = true
-          "__crsql_enum_array(#{value}, #{enum_name})"
+          "__crsql_enum_array(#{value}, #{mapping.type}, #{Math.max(column.array_dims, 1)})"
         else
           column.not_null ? "#{enum_name}.from_db(#{value})" : "__crsql_from_db(#{value}, #{enum_name})"
         end
@@ -72,7 +92,8 @@ module CrSQL
         column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
       elsif mapping.enum_name
         if mapping.array
-          column.not_null ? "#{name}.map(&.try(&.to_db))" : "#{name}.try(&.map(&.try(&.to_db)))"
+          @uses_enum_arrays = true
+          "__crsql_enum_values(#{name})"
         else
           column.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
         end
@@ -97,7 +118,7 @@ module CrSQL
       end
       if definition = @enums.find(canonical_type(column.type))
         @enums.use(definition)
-        return Resolution.new(column.is_array ? "Array(#{definition.name}?)" : definition.name,
+        return Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
           column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
       end
       type = wire_type(column)
@@ -119,18 +140,27 @@ module CrSQL
       name = identity.sub(/\Apg_catalog\./, "")
       type = TYPES[name]? || raise Error.new("Unsupported database type #{column.type.name.inspect}; add an explicit cast")
       if column.is_array
-        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Time PG::Numeric).includes?(type)
+        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Char Time UUID PG::Numeric).includes?(type)
           raise Error.new("Unsupported array element type #{column.type.name.inspect}; configure db_read_type and a converter")
         end
-        type = "Array(#{type}?)"
+        type = array_type(type, column)
       end
       type
     end
 
     private def validate_column(column)
       raise Error.new("sqlc.embed is only supported in query result columns") if column.embed_table
-      raise Error.new("sqlc.slice is not supported; use PostgreSQL ANY with a typed array") if column.is_sqlc_slice
-      raise Error.new("Multidimensional arrays are not supported yet") if column.array_dims > 1
+      raise Error.new("PostgreSQL arrays support at most six dimensions") if column.array_dims > 6
+    end
+
+    private def array_type(type, column)
+      result = "#{type}?"
+      Math.max(column.array_dims, 1).times { result = "Array(#{result})" }
+      result
+    end
+
+    private def native_array?(column, mapping)
+      column.is_array && mapping.read_type.starts_with?("Array(")
     end
 
     private def canonical_type(identifier : Protocol::Identifier) : String

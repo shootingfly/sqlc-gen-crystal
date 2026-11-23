@@ -40,7 +40,7 @@ describe "type overrides" do
       JSON
     field = override_column("int4", array: true, nullable: true)
     mapper.map(field).should eq("Domain::Numbers?")
-    mapper.read(field, "rs").should eq("__crsql_from_db(rs.read(Array(Int32?)?), Domain::NumbersConverter)")
+    mapper.read(field, "rs").should eq("__crsql_from_db(__crsql_array(rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, rs.statement.connection.as(PG::Connection)), Domain::NumbersConverter)")
     mapper.map(override_column("int4")).should eq("Int32")
   end
 

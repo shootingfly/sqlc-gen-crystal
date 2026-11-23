@@ -45,7 +45,7 @@ describe CrSQL do
       CrSQL.generate(request_with("[]", engine: "sqlite"))
     end
     expect_raises(CrSQL::Error, /Unsupported query annotation/) do
-      CrSQL.generate(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"COPY x"}])))
+      CrSQL.generate(request_with(%([{"name":"Unknown","cmd":":unsupported","text":"SELECT 1"}])))
     end
     expect_raises(CrSQL::Error, /Invalid plugin options/) do
       CrSQL.generate(request_with("[]", %({"modul":"Typo"})))
