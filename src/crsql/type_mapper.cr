@@ -15,6 +15,9 @@ module CrSQL
       "uuid" => "UUID", "json" => "JSON::Any", "jsonb" => "JSON::Any",
       "numeric" => "PG::Numeric", "decimal" => "PG::Numeric",
       "interval" => "PG::Interval",
+      "time" => "TimeOfDay", "timetz" => "TimeWithZone",
+      "xml" => "String", "oid" => "UInt32",
+      "smallserial" => "Int16", "serial2" => "Int16",
     }
 
     ALIASES = {
@@ -22,6 +25,8 @@ module CrSQL
       "serial" => "int4", "serial4" => "int4", "serial8" => "int8", "bigserial" => "int8",
       "real" => "float4", "double precision" => "float8", "boolean" => "bool",
       "character" => "bpchar", "character varying" => "varchar", "decimal" => "numeric",
+      "time without time zone" => "time", "time with time zone" => "timetz",
+      "smallserial" => "int2", "serial2" => "int2",
     }
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
@@ -29,12 +34,14 @@ module CrSQL
     getter uses_converters = false
     getter uses_enum_arrays = false
     getter uses_arrays = false
+    getter uses_time = false
+    getter uses_array_bind = false
     @default_schema : String
     @overrides : Array(Protocol::TypeOverride)
 
     def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil)
       @default_schema = catalog.try(&.default_schema) || "public"
-      @enums = Enums.new(catalog)
+      @enums = Enums.new(catalog, Naming.new(options.rename))
       @overrides = options.overrides
       validate_overrides
     end
@@ -98,6 +105,10 @@ module CrSQL
           column.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
         end
       else
+        if column.is_array && %w(pg_catalog.json pg_catalog.jsonb pg_catalog.interval pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
+          @uses_array_bind = true
+          return "__crsql_array_bind(#{name})"
+        end
         case canonical_type(column.type)
         when "pg_catalog.json", "pg_catalog.jsonb"
           column.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
@@ -109,6 +120,7 @@ module CrSQL
 
     def resolve(column : Protocol::Column, table : Protocol::Identifier? = nil) : Resolution
       validate_column(column)
+      @uses_time = true if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
       if rule = override_for(column, table)
         read_type = rule.db_read_type || wire_type(column)
         if rule.converter.nil? && rule.crystal_type != read_type
@@ -120,6 +132,11 @@ module CrSQL
         @enums.use(definition)
         return Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
           column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
+      end
+      if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
+        type = canonical_type(column.type) == "pg_catalog.time" ? "TimeOfDay" : "TimeWithZone"
+        return Resolution.new(array_type(type, column), array_type(type, column)) if column.is_array
+        return Resolution.new(type, "Bytes", type)
       end
       type = wire_type(column)
       Resolution.new(type, type)
@@ -139,8 +156,9 @@ module CrSQL
       end
       name = identity.sub(/\Apg_catalog\./, "")
       type = TYPES[name]? || raise Error.new("Unsupported database type #{column.type.name.inspect}; add an explicit cast")
+      return "Bytes" if !column.is_array && %w(time timetz).includes?(name)
       if column.is_array
-        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Char Time UUID PG::Numeric).includes?(type)
+        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Char Time UUID PG::Numeric Bytes JSON::Any PG::Interval TimeOfDay TimeWithZone).includes?(type)
           raise Error.new("Unsupported array element type #{column.type.name.inspect}; configure db_read_type and a converter")
         end
         type = array_type(type, column)
@@ -176,7 +194,7 @@ module CrSQL
     private def canonical_type(value : String) : String
       parts = value.split('.')
       name = parts.last
-      schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) ? "pg_catalog" : @default_schema)
+      schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) || ALIASES.has_key?(name) ? "pg_catalog" : @default_schema)
       name = ALIASES[name]? || name if schema == "pg_catalog"
       "#{schema}.#{name}"
     end
@@ -200,9 +218,24 @@ module CrSQL
     private def override_for(column, table)
       matches = @overrides.select do |rule|
         rule.array == column.is_array && (rule.nullable.nil? || rule.nullable == !column.not_null) &&
-          (rule.column ? selector(rule) == column_identity(column, table) : selector(rule) == canonical_type(column.type))
+          (rule.column ? column_match?(selector(rule), column_identity(column, table)) : selector(rule) == canonical_type(column.type))
       end
-      matches.find(&.column) || matches.first?
+      columns = matches.select(&.column)
+      columns.max_by? { |rule| specificity(selector(rule)) } || matches.first?
+    end
+
+    private def specificity(value)
+      value.split('.').count { |part| part != "*" }
+    end
+
+    private def column_match?(pattern, identity)
+      return false unless identity
+      return false unless pattern.split('.').size == identity.split('.').size
+      pattern.split('.').zip(identity.split('.')).all? { |expected, actual| expected == "*" || expected == actual }
+    end
+
+    private def patterns_overlap?(left, right)
+      left.split('.').zip(right.split('.')).all? { |a, b| a == "*" || b == "*" || a == b }
     end
 
     private def validate_overrides
@@ -213,7 +246,7 @@ module CrSQL
         value = rule.column || rule.db_type.not_nil!
         parts = value.split('.')
         allowed = rule.column ? (2..3) : (1..2)
-        unless allowed.includes?(parts.size) && parts.all? { |part| !part.empty? }
+        unless allowed.includes?(parts.size) && parts.all? { |part| !part.empty? && (!part.includes?('*') || (rule.column && part == "*")) }
           raise Error.new("Invalid override selector #{value.inspect}")
         end
         validate_type(rule.crystal_type)
@@ -224,7 +257,12 @@ module CrSQL
           end
         end
         @overrides[0...index].each do |other|
-          if !!rule.column == !!other.column && selector(rule) == selector(other) && rule.array == other.array &&
+          overlap = if rule.column && other.column
+                      specificity(selector(rule)) == specificity(selector(other)) && patterns_overlap?(selector(rule), selector(other))
+                    else
+                      selector(rule) == selector(other)
+                    end
+          if !!rule.column == !!other.column && overlap && rule.array == other.array &&
              (rule.nullable.nil? || other.nullable.nil? || rule.nullable == other.nullable)
             raise Error.new("Ambiguous overrides for #{value}")
           end

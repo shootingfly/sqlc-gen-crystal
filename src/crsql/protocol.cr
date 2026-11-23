@@ -83,6 +83,7 @@ module CrSQL::Protocol
     getter emit_table_models : Bool = false
     getter requires : Array(String) = [] of String
     getter overrides : Array(TypeOverride) = [] of TypeOverride
+    getter rename : Hash(String, String) = {} of String => String
   end
 
   struct TypeOverride

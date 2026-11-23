@@ -171,3 +171,29 @@ RETURNING *;
 -- name: ListNestedArraySamples :many
 SELECT sqlc.embed(a), sqlc.embed(s)
 FROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id;
+
+-- name: SaveCommonValue :one
+INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+VALUES (sqlc.arg(id), sqlc.arg(clock), sqlc.narg(zoned_clock), sqlc.narg(clocks), sqlc.narg(zoned_clocks),
+        sqlc.narg(documents), sqlc.narg(binary_documents), sqlc.narg(binaries), sqlc.narg(durations))
+ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,
+  zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,
+  binaries = EXCLUDED.binaries, durations = EXCLUDED.durations
+RETURNING *;
+
+-- name: GetCommonValue :one
+SELECT * FROM common_values WHERE id = sqlc.arg(id);
+
+-- name: ListCommonValues :many
+SELECT * FROM common_values ORDER BY id;
+
+-- name: CopyCommonValues :copyfrom
+INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+VALUES (sqlc.arg(id), sqlc.arg(clock), sqlc.narg(zoned_clock), sqlc.narg(clocks), sqlc.narg(zoned_clocks),
+        sqlc.narg(documents), sqlc.narg(binary_documents), sqlc.narg(binaries), sqlc.narg(durations));
+
+-- name: ListNestedCommonValues :many
+SELECT sqlc.embed(a), sqlc.embed(c) FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id;
+
+-- name: ExtraScalarTypes :one
+SELECT sqlc.arg(document)::xml AS document, sqlc.arg(object_id)::oid AS object_id;

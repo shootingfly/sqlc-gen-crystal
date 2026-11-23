@@ -51,3 +51,38 @@ sql:
               crystal_type: ::Example::Email
               db_read_type: String
               converter: ::Example::EmailConverter
+  - engine: postgresql
+    schema: examples/postgresql/schema.sql
+    queries: examples/postgresql/naming_queries.sql
+    codegen:
+      - plugin: crystal
+        out: examples/postgresql/generated/naming
+        options:
+          module: Example::NamedStore
+          emit_table_models: true
+          requires:
+            - ../../types
+          rename:
+            name: display_name
+            lookup: author_id
+            author_key: key
+            label: caption
+            authors: writer
+            authors_row: Writer
+            books_row: Book
+            batch_named_authors_params: WriterInput
+            named_authors_by_list_row: WriterSummary
+            author_status: PublicationStatus
+          overrides:
+            - column: '*.*.id'
+              crystal_type: ::Example::Identifier
+              converter: ::Example::IdentifierConverter
+            - column: '*.id'
+              crystal_type: ::Example::Identifier
+              converter: ::Example::IdentifierConverter
+            - column: authors.id
+              crystal_type: ::Example::RecordId
+              converter: ::Example::RecordIdConverter
+            - column: books.author_id
+              crystal_type: ::Example::RecordId
+              converter: ::Example::RecordIdConverter
