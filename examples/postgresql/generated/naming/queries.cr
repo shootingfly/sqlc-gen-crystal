@@ -82,6 +82,21 @@ module Example::NamedStore
     end
   end
 
+  struct NewWriter
+    getter display_name : String
+    getter bio : String?
+
+    def initialize(@display_name : String, @bio : String?)
+    end
+  end
+
+  struct GetNamedAuthorParams
+    getter author_id : ::Example::RecordId
+
+    def initialize(@author_id : ::Example::RecordId)
+    end
+  end
+
   struct Book
     getter id : ::Example::Identifier
     getter author_id : ::Example::RecordId
@@ -96,6 +111,14 @@ module Example::NamedStore
     getter books : Book?
 
     def initialize(@writer : Writer?, @books : Book?)
+    end
+  end
+
+  struct CreateNamedBookParams
+    getter author_id : ::Example::RecordId
+    getter title : String
+
+    def initialize(@author_id : ::Example::RecordId, @title : String)
     end
   end
 
@@ -123,10 +146,24 @@ module Example::NamedStore
     end
   end
 
+  struct NamedAuthorsByListParams
+    getter ids : Array(::Example::RecordId)
+
+    def initialize(@ids : Array(::Example::RecordId))
+    end
+  end
+
   struct LookupNamedStatusRow
     getter status : PublicationStatus
 
     def initialize(@status : PublicationStatus)
+    end
+  end
+
+  struct LookupNamedStatusParams
+    getter id : ::Example::Identifier
+
+    def initialize(@id : ::Example::Identifier)
     end
   end
 
@@ -305,6 +342,17 @@ module Example::NamedStore
 
     CREATE_NAMED_AUTHOR_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active"
 
+    # Source: "naming_queries.sql"
+    def create_named_author(params : NewWriter) : Writer
+      self.create_named_author(display_name: params.display_name, bio: params.bio)
+    end
+
+    # Source: "naming_queries.sql"
+    def create_named_author?(params : NewWriter) : Writer?
+      self.create_named_author?(display_name: params.display_name, bio: params.bio)
+    end
+
+    # Source: "naming_queries.sql"
     def create_named_author(*, display_name : String, bio : String?) : Writer
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
@@ -313,6 +361,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def create_named_author?(*, display_name : String, bio : String?) : Writer?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
@@ -323,6 +372,17 @@ module Example::NamedStore
 
     GET_NAMED_AUTHOR_SQL = "SELECT id, name, bio, active FROM authors WHERE id = $1"
 
+    # Source: "naming_queries.sql"
+    def get_named_author(params : GetNamedAuthorParams) : Writer
+      self.get_named_author(author_id: params.author_id)
+    end
+
+    # Source: "naming_queries.sql"
+    def get_named_author?(params : GetNamedAuthorParams) : Writer?
+      self.get_named_author?(author_id: params.author_id)
+    end
+
+    # Source: "naming_queries.sql"
     def get_named_author(*, author_id : ::Example::RecordId) : Writer
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
@@ -331,6 +391,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def get_named_author?(*, author_id : ::Example::RecordId) : Writer?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
@@ -341,6 +402,7 @@ module Example::NamedStore
 
     LIST_NAMED_AUTHOR_BOOKS_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title FROM authors a LEFT JOIN books b ON b.author_id = a.id ORDER BY a.id, b.id"
 
+    # Source: "naming_queries.sql"
     def list_named_author_books : Array(ListNamedAuthorBooksRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -349,6 +411,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def list_named_author_books(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -360,6 +423,17 @@ module Example::NamedStore
 
     CREATE_NAMED_BOOK_SQL = "INSERT INTO books (author_id, title) VALUES ($1, $2) RETURNING id, author_id, title"
 
+    # Source: "naming_queries.sql"
+    def create_named_book(params : CreateNamedBookParams) : Book
+      self.create_named_book(author_id: params.author_id, title: params.title)
+    end
+
+    # Source: "naming_queries.sql"
+    def create_named_book?(params : CreateNamedBookParams) : Book?
+      self.create_named_book?(author_id: params.author_id, title: params.title)
+    end
+
+    # Source: "naming_queries.sql"
     def create_named_book(*, author_id : ::Example::RecordId, title : String) : Book
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
@@ -368,6 +442,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def create_named_book?(*, author_id : ::Example::RecordId, title : String) : Book?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
@@ -378,6 +453,7 @@ module Example::NamedStore
 
     BATCH_NAMED_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active"
 
+    # Source: "naming_queries.sql"
     def batch_named_authors(items : Enumerable(WriterInput)) : Array(Writer)
       __crsql_results = [] of Writer
       items.each do |__crsql_item|
@@ -391,6 +467,7 @@ module Example::NamedStore
       __crsql_results
     end
 
+    # Source: "naming_queries.sql"
     def batch_named_authors(items : Enumerable(WriterInput), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -403,6 +480,7 @@ module Example::NamedStore
       nil
     end
 
+    # Source: "naming_queries.sql"
     def batch_named_authors?(items : Enumerable(WriterInput)) : Array(Writer?)
       __crsql_results = [] of Writer?
       items.each do |__crsql_item|
@@ -416,6 +494,7 @@ module Example::NamedStore
       __crsql_results
     end
 
+    # Source: "naming_queries.sql"
     def batch_named_authors?(items : Enumerable(WriterInput), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -430,6 +509,7 @@ module Example::NamedStore
 
     COPY_NAMED_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2)"
 
+    # Source: "naming_queries.sql"
     def copy_named_authors(items : Enumerable(CopyNamedAuthorsParams)) : Int64
       __crsql_execute(transactional: true) do |__crsql_executor|
         __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
@@ -454,6 +534,19 @@ module Example::NamedStore
 
     NAMED_AUTHORS_BY_LIST_SQL = "SELECT id AS author_key, name AS label FROM authors WHERE id IN ($1) ORDER BY id"
 
+    # Source: "naming_queries.sql"
+    def named_authors_by_list(params : NamedAuthorsByListParams) : Array(WriterSummary)
+      self.named_authors_by_list(ids: params.ids)
+    end
+
+    # Source: "naming_queries.sql"
+    def named_authors_by_list(params : NamedAuthorsByListParams, &) : Nil
+      self.named_authors_by_list(ids: params.ids) do |row|
+        yield row
+      end
+    end
+
+    # Source: "naming_queries.sql"
     def named_authors_by_list(*, ids : Array(::Example::RecordId)) : Array(WriterSummary)
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
       __crsql_dynamic_value_0 = ids.map { |__crsql_element| ::Example::RecordIdConverter.to_db(__crsql_element) }
@@ -476,6 +569,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def named_authors_by_list(*, ids : Array(::Example::RecordId), &) : Nil
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
       __crsql_dynamic_value_0 = ids.map { |__crsql_element| ::Example::RecordIdConverter.to_db(__crsql_element) }
@@ -501,6 +595,17 @@ module Example::NamedStore
 
     LOOKUP_NAMED_STATUS_SQL = "SELECT status FROM typed_records WHERE id = $1"
 
+    # Source: "naming_queries.sql"
+    def lookup_named_status(params : LookupNamedStatusParams) : LookupNamedStatusRow
+      self.lookup_named_status(id: params.id)
+    end
+
+    # Source: "naming_queries.sql"
+    def lookup_named_status?(params : LookupNamedStatusParams) : LookupNamedStatusRow?
+      self.lookup_named_status?(id: params.id)
+    end
+
+    # Source: "naming_queries.sql"
     def lookup_named_status(*, id : ::Example::Identifier) : LookupNamedStatusRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|
@@ -509,6 +614,7 @@ module Example::NamedStore
       end
     end
 
+    # Source: "naming_queries.sql"
     def lookup_named_status?(*, id : ::Example::Identifier) : LookupNamedStatusRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|

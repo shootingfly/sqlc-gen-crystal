@@ -131,10 +131,51 @@ module Example::TypedStore
     end
   end
 
+  struct CreateTypedRecordParams
+    getter external_id : ::Example::ExternalId
+    getter parent_id : ::Example::Identifier?
+    getter status : AuthorStatus
+    getter optional_status : AuthorStatus?
+    getter statuses : Array(AuthorStatus?)?
+    getter audit_status : AuditAuthorStatus
+    getter raw_status : String
+    getter amount : ::Example::DecimalValue
+    getter optional_amount : ::Example::DecimalValue?
+    getter payload : ::Example::Document?
+    getter numbers : ::Example::NumberList?
+    getter email : ::Example::Email?
+
+    def initialize(@external_id : ::Example::ExternalId, @parent_id : ::Example::Identifier?, @status : AuthorStatus, @optional_status : AuthorStatus?, @statuses : Array(AuthorStatus?)?, @audit_status : AuditAuthorStatus, @raw_status : String, @amount : ::Example::DecimalValue, @optional_amount : ::Example::DecimalValue?, @payload : ::Example::Document?, @numbers : ::Example::NumberList?, @email : ::Example::Email?)
+    end
+  end
+
+  struct GetTypedRecordParams
+    getter id : ::Example::RecordId
+
+    def initialize(@id : ::Example::RecordId)
+    end
+  end
+
   struct LookupTypedRecordRow
     getter aliased_id : ::Example::ExternalId
 
     def initialize(@aliased_id : ::Example::ExternalId)
+    end
+  end
+
+  struct LookupTypedRecordParams
+    getter lookup : ::Example::ExternalId
+
+    def initialize(@lookup : ::Example::ExternalId)
+    end
+  end
+
+  struct SetStatusParams
+    getter status : AuthorStatus
+    getter optional_status : AuthorStatus?
+    getter id : ::Example::RecordId
+
+    def initialize(@status : AuthorStatus, @optional_status : AuthorStatus?, @id : ::Example::RecordId)
     end
   end
 
@@ -154,6 +195,14 @@ module Example::TypedStore
     getter total : ::Example::Identifier
 
     def initialize(@authors : AuthorsRow?, @typed_records : TypedRecordsRow?, @total : ::Example::Identifier)
+    end
+  end
+
+  struct FindTypedByListParams
+    getter ids : Array(::Example::ExternalId)
+    getter statuses : Array(AuthorStatus)
+
+    def initialize(@ids : Array(::Example::ExternalId), @statuses : Array(AuthorStatus))
     end
   end
 
@@ -469,6 +518,17 @@ module Example::TypedStore
 
     CREATE_TYPED_RECORD_SQL = "INSERT INTO typed_records (\n  external_id, parent_id, status, optional_status, statuses, audit_status, raw_status,\n  amount, optional_amount, payload, numbers, email\n)\nVALUES (\n  $1, $2, $3, $4,\n  $5, $6, $7, $8,\n  $9, $10, $11, $12\n)\nRETURNING id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email"
 
+    # Source: "typed_queries.sql"
+    def create_typed_record(params : CreateTypedRecordParams) : TypedRecordsRow
+      self.create_typed_record(external_id: params.external_id, parent_id: params.parent_id, status: params.status, optional_status: params.optional_status, statuses: params.statuses, audit_status: params.audit_status, raw_status: params.raw_status, amount: params.amount, optional_amount: params.optional_amount, payload: params.payload, numbers: params.numbers, email: params.email)
+    end
+
+    # Source: "typed_queries.sql"
+    def create_typed_record?(params : CreateTypedRecordParams) : TypedRecordsRow?
+      self.create_typed_record?(external_id: params.external_id, parent_id: params.parent_id, status: params.status, optional_status: params.optional_status, statuses: params.statuses, audit_status: params.audit_status, raw_status: params.raw_status, amount: params.amount, optional_amount: params.optional_amount, payload: params.payload, numbers: params.numbers, email: params.email)
+    end
+
+    # Source: "typed_queries.sql"
     def create_typed_record(*, external_id : ::Example::ExternalId, parent_id : ::Example::Identifier?, status : AuthorStatus, optional_status : AuthorStatus?, statuses : Array(AuthorStatus?)?, audit_status : AuditAuthorStatus, raw_status : String, amount : ::Example::DecimalValue, optional_amount : ::Example::DecimalValue?, payload : ::Example::Document?, numbers : ::Example::NumberList?, email : ::Example::Email?) : TypedRecordsRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
@@ -477,6 +537,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def create_typed_record?(*, external_id : ::Example::ExternalId, parent_id : ::Example::Identifier?, status : AuthorStatus, optional_status : AuthorStatus?, statuses : Array(AuthorStatus?)?, audit_status : AuditAuthorStatus, raw_status : String, amount : ::Example::DecimalValue, optional_amount : ::Example::DecimalValue?, payload : ::Example::Document?, numbers : ::Example::NumberList?, email : ::Example::Email?) : TypedRecordsRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
@@ -487,6 +548,17 @@ module Example::TypedStore
 
     GET_TYPED_RECORD_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records WHERE id = $1"
 
+    # Source: "typed_queries.sql"
+    def get_typed_record(params : GetTypedRecordParams) : TypedRecordsRow
+      self.get_typed_record(id: params.id)
+    end
+
+    # Source: "typed_queries.sql"
+    def get_typed_record?(params : GetTypedRecordParams) : TypedRecordsRow?
+      self.get_typed_record?(id: params.id)
+    end
+
+    # Source: "typed_queries.sql"
     def get_typed_record(*, id : ::Example::RecordId) : TypedRecordsRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
@@ -495,6 +567,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def get_typed_record?(*, id : ::Example::RecordId) : TypedRecordsRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
@@ -505,6 +578,17 @@ module Example::TypedStore
 
     LOOKUP_TYPED_RECORD_SQL = "SELECT external_id AS aliased_id FROM typed_records WHERE external_id = $1"
 
+    # Source: "typed_queries.sql"
+    def lookup_typed_record(params : LookupTypedRecordParams) : LookupTypedRecordRow
+      self.lookup_typed_record(lookup: params.lookup)
+    end
+
+    # Source: "typed_queries.sql"
+    def lookup_typed_record?(params : LookupTypedRecordParams) : LookupTypedRecordRow?
+      self.lookup_typed_record?(lookup: params.lookup)
+    end
+
+    # Source: "typed_queries.sql"
     def lookup_typed_record(*, lookup : ::Example::ExternalId) : LookupTypedRecordRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
@@ -513,6 +597,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def lookup_typed_record?(*, lookup : ::Example::ExternalId) : LookupTypedRecordRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
@@ -523,6 +608,7 @@ module Example::TypedStore
 
     LIST_TYPED_RECORDS_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records ORDER BY id"
 
+    # Source: "typed_queries.sql"
     def list_typed_records : Array(TypedRecordsRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
@@ -531,6 +617,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def list_typed_records(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
@@ -542,6 +629,12 @@ module Example::TypedStore
 
     SET_STATUS_SQL = "UPDATE typed_records SET status = $1, optional_status = $2\nWHERE id = $3"
 
+    # Source: "typed_queries.sql"
+    def set_status(params : SetStatusParams) : Int64
+      self.set_status(status: params.status, optional_status: params.optional_status, id: params.id)
+    end
+
+    # Source: "typed_queries.sql"
     def set_status(*, status : AuthorStatus, optional_status : AuthorStatus?, id : ::Example::RecordId) : Int64
       __crsql_execute do |__crsql_executor|
         __crsql_executor.exec(SET_STATUS_SQL, status.to_db, optional_status.try(&.to_db), ::Example::RecordIdConverter.to_db(id)).rows_affected
@@ -550,6 +643,7 @@ module Example::TypedStore
 
     LIST_NESTED_TYPED_RECORDS_SQL = "SELECT a.id, a.name, a.bio, a.active, t.id, t.external_id, t.parent_id, t.status, t.optional_status, t.statuses, t.audit_status, t.raw_status, t.amount, t.optional_amount, t.payload, t.numbers, t.email, count(t.id) OVER () AS total\nFROM authors a LEFT JOIN typed_records t ON t.external_id = a.id\nORDER BY a.id"
 
+    # Source: "typed_queries.sql"
     def list_nested_typed_records : Array(ListNestedTypedRecordsRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
@@ -558,6 +652,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def list_nested_typed_records(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
@@ -569,6 +664,19 @@ module Example::TypedStore
 
     FIND_TYPED_BY_LIST_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records WHERE external_id IN ($1) AND status IN ($2) ORDER BY id"
 
+    # Source: "typed_queries.sql"
+    def find_typed_by_list(params : FindTypedByListParams) : Array(TypedRecordsRow)
+      self.find_typed_by_list(ids: params.ids, statuses: params.statuses)
+    end
+
+    # Source: "typed_queries.sql"
+    def find_typed_by_list(params : FindTypedByListParams, &) : Nil
+      self.find_typed_by_list(ids: params.ids, statuses: params.statuses) do |row|
+        yield row
+      end
+    end
+
+    # Source: "typed_queries.sql"
     def find_typed_by_list(*, ids : Array(::Example::ExternalId), statuses : Array(AuthorStatus)) : Array(TypedRecordsRow)
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
       __crsql_dynamic_value_0 = ids.map { |__crsql_element| ::Example::ExternalIdConverter.to_db(__crsql_element) }
@@ -600,6 +708,7 @@ module Example::TypedStore
       end
     end
 
+    # Source: "typed_queries.sql"
     def find_typed_by_list(*, ids : Array(::Example::ExternalId), statuses : Array(AuthorStatus), &) : Nil
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
       __crsql_dynamic_value_0 = ids.map { |__crsql_element| ::Example::ExternalIdConverter.to_db(__crsql_element) }
@@ -634,6 +743,7 @@ module Example::TypedStore
 
     COPY_TYPED_RECORDS_SQL = "INSERT INTO typed_records (\n  external_id, parent_id, status, optional_status, statuses, audit_status, raw_status,\n  amount, optional_amount, payload, numbers, email\n) VALUES (\n  $1, $2, $3, $4,\n  $5, $6, $7, $8,\n  $9, $10, $11, $12\n)"
 
+    # Source: "typed_queries.sql"
     def copy_typed_records(items : Enumerable(CopyTypedRecordsParams)) : Int64
       __crsql_execute(transactional: true) do |__crsql_executor|
         __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"typed_records\" (\"external_id\", \"parent_id\", \"status\", \"optional_status\", \"statuses\", \"audit_status\", \"raw_status\", \"amount\", \"optional_amount\", \"payload\", \"numbers\", \"email\") FROM STDIN")

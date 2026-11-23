@@ -15,6 +15,7 @@ integration: generate
 
 check: test
 	crystal tool format --check src spec examples/postgresql
+	bin/crsql check
 
 clean:
 	rm -f bin/crsql

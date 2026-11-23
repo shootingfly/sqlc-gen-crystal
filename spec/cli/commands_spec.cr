@@ -27,6 +27,12 @@ private def executable(path, contents)
   File.chmod(path, 0o755)
 end
 
+private def project_snapshot(directory)
+  Dir.glob(File.join(directory, "**", "*")).sort.to_h do |path|
+    {path, {File.file?(path) ? File.read(path) : "<directory>", File.info(path).modification_time}}
+  end
+end
+
 describe "crsql commands" do
   it "shows help without reading stdin and supports version and subcommand help" do
     with_project do |directory|
@@ -34,6 +40,7 @@ describe "crsql commands" do
       crsql(["--version"], directory).should eq({0, "0.1.0\n", ""})
       crsql(["init", "--help"], directory)[1].should contain("--module")
       crsql(["generate", "--help"], directory)[1].should contain("--file")
+      crsql(["check", "--help"], directory)[1].should contain("--file")
       Dir.children(directory).should be_empty
     end
   end
@@ -71,6 +78,8 @@ describe "crsql commands" do
       crsql(["init", "surprise"], directory)[0].should eq(1)
       crsql(["generate", "--unknown"], directory)[0].should eq(1)
       crsql(["generate", "surprise"], directory)[0].should eq(1)
+      crsql(["check", "--unknown"], directory)[0].should eq(1)
+      crsql(["check", "surprise"], directory)[0].should eq(1)
       crsql(["unknown"], directory)[0].should eq(1)
       Dir.children(directory).should be_empty
       File.write(File.join(directory, "db"), "existing file")
@@ -100,13 +109,18 @@ describe "crsql commands" do
       Dir.mkdir_p(File.join(directory, "src/db"))
       unrelated = File.join(directory, "src/db/handwritten.cr")
       File.write(unrelated, "not valid Crystal {{")
+      queries = File.join(directory, "db/queries.sql")
+      File.write(queries, File.read(queries).sub("-- name: CreateAuthor :one", "-- name: CreateAuthor :one\n-- Create an author without requiring a biography."))
       result = crsql(["generate"], directory)
       result[0].should eq(0), result[2]
       source = File.read(File.join(directory, "src/db/queries.cr"))
       source.should contain("module App::Store")
       source.should contain("def self.open")
       source.should contain("def transaction")
+      source.should contain("Create an author without requiring a biography.")
+      source.should contain(%(# Source: "queries.sql"))
       File.read(unrelated).should eq("not valid Crystal {{")
+      crsql(["check"], directory)[0].should eq(0)
       generated = File.join(directory, "src/db/queries.cr")
       Process.run("crystal", ["tool", "format", "--check", generated]).success?.should be_true
     end
@@ -176,6 +190,160 @@ describe "crsql commands" do
       result[0].should eq(1)
       result[1].should be_empty
       result[2].should start_with("crsql:")
+    end
+  end
+end
+
+describe "crsql check" do
+  it "detects missing and stale files and never changes project contents or modification times" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      before = project_snapshot(directory)
+      result = crsql(["check"], directory)
+      result[0].should eq(1), result[2]
+      result[2].should contain("missing or out of date")
+      project_snapshot(directory).should eq(before)
+      crsql(["generate"], directory)[0].should eq(0)
+      before = project_snapshot(directory)
+      result = crsql(["check"], directory)
+      result[0].should eq(0), result[2]
+      result[1].should contain("up to date")
+      project_snapshot(directory).should eq(before)
+
+      queries = File.join(directory, "db/queries.sql")
+      File.write(queries, File.read(queries).sub("ORDER BY id", "ORDER BY id DESC"))
+      before = project_snapshot(directory)
+      result = crsql(["check"], directory)
+      result[0].should eq(1), result[2]
+      result[2].should contain("Run crsql generate")
+      project_snapshot(directory).should eq(before)
+      crsql(["generate"], directory)[0].should eq(0)
+      crsql(["check"], directory)[0].should eq(0)
+    end
+  end
+
+  it "reports query analysis errors without overwriting generated files" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      crsql(["generate"], directory)[0].should eq(0)
+      File.write(File.join(directory, "db/queries.sql"), "-- name: Broken :one\nSELECT missing FROM authors;")
+      before = project_snapshot(directory)
+      result = crsql(["check"], directory)
+      result[0].should_not eq(0)
+      result[2].should contain("missing")
+      project_snapshot(directory).should eq(before)
+    end
+  end
+
+  it "handles multiple outputs, list and glob sources while skipping other generators" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      crsql(["generate"], directory)[0].should eq(0)
+      Dir.mkdir_p(File.join(directory, "src/second"))
+      FileUtils.cp(File.join(directory, "src/db/queries.cr"), File.join(directory, "src/second/queries.cr"))
+      File.write(File.join(directory, "sqlc.yaml"), <<-YAML)
+        version: "2"
+        plugins:
+          - name: crystal
+            process:
+              cmd: crsql
+              format: json
+          - name: other
+            process:
+              cmd: /bin/false
+        sql:
+          - engine: postgresql
+            schema: [db/schema.sql]
+            queries: [db/queries*.sql]
+            codegen:
+              - plugin: crystal
+                out: src/db
+                options: {module: App::Store}
+              - plugin: other
+                out: never-generated
+          - engine: postgresql
+            schema: db/schema.sql
+            queries: db/queries.sql
+            codegen:
+              - plugin: crystal
+                out: src/second
+                options: {module: App::Store}
+          - engine: postgresql
+            schema: db/schema.sql
+            queries: db/queries.sql
+            gen:
+              go: {package: unused, out: never-generated-go}
+        YAML
+      before = project_snapshot(directory)
+      result = crsql(["check"], directory)
+      result[0].should eq(0), result[2]
+      project_snapshot(directory).should eq(before)
+      File.write(File.join(directory, "src/second/queries.cr"), "stale")
+      result = crsql(["check"], directory)
+      result[0].should eq(1)
+      result[2].should contain("src/second/queries.cr")
+    end
+  end
+
+  it "resolves nested configuration paths with spaces and accepts JSON configuration" do
+    with_project do |directory|
+      child = File.join(directory, "nested app")
+      Dir.mkdir(child)
+      crsql(["init"], child)[0].should eq(0)
+      File.delete(File.join(child, "sqlc.yaml"))
+      File.write(File.join(child, "sqlc.json"), %({"version":"2","plugins":[{"name":"crystal","process":{"cmd":"crsql","format":"json"}}],"sql":[{"engine":"postgresql","schema":"db/schema.sql","queries":"db/queries.sql","codegen":[{"plugin":"crystal","out":"src/db","options":{"module":"App::Store"}}]}]}))
+      result = crsql(["generate", "-f", "nested app/sqlc.json"], directory)
+      result[0].should eq(0), result[2]
+      before = project_snapshot(directory)
+      result = crsql(["check", "-f", "nested app/sqlc.json"], directory)
+      result[0].should eq(0), result[2]
+      project_snapshot(directory).should eq(before)
+      crsql(["check"], child)[0].should eq(0)
+    end
+  end
+
+  it "preserves analysis, generation and formatter failures" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      tools = File.join(directory, "tools")
+      Dir.mkdir(tools)
+      executable(File.join(tools, "sqlc"), "printf 'analysis failed\\n' >&2\nexit 23")
+      executable(File.join(tools, "crystal"), "printf 'formatter unexpectedly ran\\n' >&2\nexit 17")
+      result = crsql(["check"], directory, env: {"PATH" => tools})
+      result[0].should eq(23)
+      result[2].should_not contain("formatter unexpectedly ran")
+      executable(File.join(tools, "sqlc"), "if [ \"$1\" = generate ]; then printf 'generation failed\\n' >&2; exit 31; fi")
+      result = crsql(["check"], directory, env: {"PATH" => tools})
+      result[0].should eq(31)
+      result[2].should contain("generation failed")
+      File.delete(File.join(tools, "sqlc"))
+      result = crsql(["check"], directory, env: {"PATH" => tools + Process::PATH_DELIMITER + ENV["PATH"]})
+      result[0].should eq(17)
+      result[1].should_not contain("up to date")
+      File.exists?(File.join(directory, "src")).should be_false
+    end
+  end
+
+  it "rejects ambiguous output destinations before running any generator" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      path = File.join(directory, "sqlc.yaml")
+      File.write(path, File.read(path) + "      - plugin: crystal\n        out: src/db\n")
+      result = crsql(["check"], directory)
+      result[0].should eq(1)
+      result[2].should contain("same generated file")
+    end
+  end
+
+  it "reports invalid source path types as configuration errors" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      path = File.join(directory, "sqlc.yaml")
+      File.write(path, File.read(path).sub("schema: db/schema.sql", "schema: [42]"))
+      result = crsql(["check"], directory)
+      result[0].should eq(1)
+      result[2].should start_with("crsql: Invalid configuration")
+      result[2].should_not contain("Backtrace")
     end
   end
 end

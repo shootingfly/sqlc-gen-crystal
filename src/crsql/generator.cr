@@ -49,7 +49,7 @@ module CrSQL
       reserved = used.select(&.starts_with?("type:")).map { |name| name.sub(/\Atype:/, "") }.to_set
       reserved.concat(@emitted_tables.keys)
       @request.queries.each do |query|
-        reserved << @naming.type("#{Names.constant(Names.method_name(query.name))}Params") if batch?(query) || query.cmd == ":copyfrom"
+        reserved << @naming.type("#{Names.constant(Names.method_name(query.name))}Params") if params_record?(query)
       end
       reserved.concat(TypeMapper::TYPES.values.map { |name| name.split("::").first })
       reserved.concat(%w(Queries Array Enum Nil Object DB PG JSON UUID))
@@ -134,7 +134,7 @@ module CrSQL
           @mapper.read(column, result_set)
         end
       end.join(", ")
-      if batch?(query) || query.cmd == ":copyfrom"
+      if params_record?(query)
         params_type = @naming.type("#{Names.constant(method_name)}Params")
         if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == params_type } || @emitted_tables.has_key?(params_type)
           raise Error.new("Parameter record #{params_type} conflicts with a result type")
@@ -142,19 +142,26 @@ module CrSQL
         emit_model(models, params_type, param_names, param_types)
         if query.cmd == ":copyfrom"
           emit_copy_method(queries, query, method_name, params_type, params, param_names)
-        else
+          return
+        elsif batch?(query)
           emit_batch_methods(queries, query, method_name, params_type, params, param_names, row_type, constant, reads, result_set)
+          return
+        else
+          emit_params_overloads(queries, query, method_name, params_type, param_names, row_type)
         end
-        return
       end
       setup, statement, arguments = query_arguments(query, params, param_names, constant, param_names)
       case query.cmd
       when ":one"
+        emit_query_doc(queries, query)
         emit_row_method(queries, method_name, signature, row_type, "query_one", statement, arguments, reads, result_set, row_type, setup, executor)
+        emit_query_doc(queries, query)
         emit_row_method(queries, "#{method_name}?", signature, "#{row_type}?", "query_one?", statement, arguments, reads, result_set, row_type, setup, executor)
       when ":many"
+        emit_query_doc(queries, query)
         emit_row_method(queries, method_name, signature, "Array(#{row_type})", "query_all", statement, arguments, reads, result_set, row_type, setup, executor)
         block_signature = signature.empty? ? "&" : "#{signature}, &"
+        emit_query_doc(queries, query)
         queries << "    def #{method_name}(#{block_signature}) : Nil\n"
         queries << setup
         queries << "      __crsql_execute do |#{executor}|\n"
@@ -162,6 +169,7 @@ module CrSQL
         queries << "          yield #{row_type}.new(#{reads})\n        end\n        nil\n      end\n    end\n\n"
       when ":exec", ":execrows", ":execresult"
         return_type = {":exec" => "Nil", ":execrows" => "Int64", ":execresult" => "DB::ExecResult"}[query.cmd]
+        emit_query_doc(queries, query)
         queries << "    def #{method_name}(#{signature}) : #{return_type}\n"
         queries << setup
         queries << "      __crsql_execute do |#{executor}|\n"
@@ -177,6 +185,46 @@ module CrSQL
       %w(:batchone :batchmany :batchexec).includes?(query.cmd)
     end
 
+    private def params_record?(query)
+      batch?(query) || query.cmd == ":copyfrom" || (@options.emit_params_struct && !query.params.empty?)
+    end
+
+    private def emit_params_overloads(io, query, method_name, params_type, names, row_type)
+      arguments = names.map { |name| "#{name}: params.#{name}" }.join(", ")
+      return_type = case query.cmd
+                    when ":one"        then row_type
+                    when ":many"       then "Array(#{row_type})"
+                    when ":exec"       then "Nil"
+                    when ":execrows"   then "Int64"
+                    when ":execresult" then "DB::ExecResult"
+                    else                    raise Error.new("Unsupported parameter record command #{query.cmd}")
+                    end
+      emit_query_doc(io, query)
+      io << "    def #{method_name}(params : #{params_type}) : #{return_type}\n"
+      io << "      self.#{method_name}(#{arguments})\n    end\n\n"
+      if query.cmd == ":one"
+        emit_query_doc(io, query)
+        io << "    def #{method_name}?(params : #{params_type}) : #{row_type}?\n"
+        io << "      self.#{method_name}?(#{arguments})\n    end\n\n"
+      elsif query.cmd == ":many"
+        emit_query_doc(io, query)
+        io << "    def #{method_name}(params : #{params_type}, &) : Nil\n"
+        io << "      self.#{method_name}(#{arguments}) do |row|\n        yield row\n      end\n    end\n\n"
+      end
+    end
+
+    private def emit_query_doc(io, query)
+      query.comments.each do |comment|
+        comment.gsub("\r\n", "\n").gsub('\r', '\n').each_line { |line| io << "    # #{line}\n" }
+      end
+      io << "    # Source: #{query.filename.inspect}\n" unless query.filename.empty?
+      if @options.emit_sql_as_comment
+        io << "    #\n    # ```sql\n"
+        query.text.gsub("\r\n", "\n").gsub('\r', '\n').each_line { |line| io << "    # #{line}\n" }
+        io << "    # ```\n"
+      end
+    end
+
     private def emit_copy_method(io, query, method_name, params_type, params, names)
       raise Error.new(":copyfrom does not support sqlc.slice") if params.any?(&.column.is_sqlc_slice)
       plan = SQL.copy_plan(query, @request.catalog.try(&.default_schema) || "public")
@@ -185,6 +233,7 @@ module CrSQL
         index = params.index { |param| param.number == number }.not_nil!
         @mapper.bind(params[index].column, "__crsql_item.#{names[index]}")
       end
+      emit_query_doc(io, query)
       io << "    def #{method_name}(items : Enumerable(#{params_type})) : Int64\n"
       io << "      __crsql_execute(transactional: true) do |__crsql_executor|\n"
       io << "        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy(#{plan.statement.inspect})\n"
@@ -361,6 +410,7 @@ module CrSQL
         type = optional ? "#{result_type}?" : result_type
         action = optional ? "query_one?" : operation
         {false, true}.each do |block|
+          emit_query_doc(io, query)
           io << "    def #{name}(items : Enumerable(#{params_type})#{block ? ", &" : ""}) : #{block ? "Nil" : "Array(#{type})"}\n"
           io << "      __crsql_results = [] of #{type}\n" unless block
           io << "      items.each do |__crsql_item|\n"

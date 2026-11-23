@@ -1,4 +1,5 @@
 -- name: CreateAuthor :one
+-- 创建作者，保留可空简介。
 INSERT INTO authors (name, bio)
 VALUES (sqlc.arg(name), sqlc.narg(bio))
 RETURNING id, name, bio, active;
@@ -35,6 +36,7 @@ ORDER BY authors.id, books.id;
 SELECT count(*) AS total FROM authors;
 
 -- name: FindAuthorsByIds :many
+-- 按编号查找作者；空数组返回空结果。
 SELECT id, name FROM authors
 WHERE id = ANY(sqlc.arg(ids)::bigint[]) ORDER BY id;
 
@@ -82,6 +84,10 @@ SELECT
   1::integer AS "user-id",
   2::integer AS user_id,
   3::integer AS "3d";
+
+-- name: ParameterRecordNames :many
+-- 验证参数名与参数记录和块变量重名时的调用。
+SELECT sqlc.arg(params)::text AS params, sqlc.arg(row)::text AS row;
 
 -- name: RoundTripArrays :one
 SELECT

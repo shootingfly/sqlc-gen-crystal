@@ -14,6 +14,8 @@ sql:
         options:
           module: Example::Store
           emit_table_models: true
+          emit_params_struct: true
+          emit_sql_as_comment: true
   - engine: postgresql
     schema: examples/postgresql/schema.sql
     queries: examples/postgresql/typed_queries.sql
@@ -23,6 +25,7 @@ sql:
         options:
           module: Example::TypedStore
           emit_table_models: true
+          emit_params_struct: true
           requires:
             - ../../types
           overrides:
@@ -60,6 +63,7 @@ sql:
         options:
           module: Example::NamedStore
           emit_table_models: true
+          emit_params_struct: true
           requires:
             - ../../types
           rename:
@@ -71,6 +75,7 @@ sql:
             authors_row: Writer
             books_row: Book
             batch_named_authors_params: WriterInput
+            create_named_author_params: NewWriter
             named_authors_by_list_row: WriterSummary
             author_status: PublicationStatus
           overrides:
