@@ -7,6 +7,7 @@ module CrSQL
       @options = @request.options
       @mapper = TypeMapper.new(@options, @request.catalog)
       @emitted_tables = {} of String => String
+      @embedded_readers = {} of String => String
     end
 
     def generate : Hash(String, String)
@@ -15,6 +16,7 @@ module CrSQL
       end
       Names.validate_module(@options.module_name)
       @emitted_tables.clear
+      @embedded_readers.clear
       @mapper = TypeMapper.new(@options, @request.catalog)
 
       used = Set(String).new
@@ -68,6 +70,7 @@ module CrSQL
         io << "        yield Queries.new(transaction)\n      end\n    end\n\n"
         emit_converters(io) if @mapper.uses_converters || !@mapper.enums.used.empty?
         emit_enum_array_decoder(io) if @mapper.uses_enum_arrays
+        @embedded_readers.each_value { |reader| io << reader }
         io << queries.to_s
         io << "  end\nend\n"
       end
@@ -82,7 +85,9 @@ module CrSQL
       param_names = Names.unique(params.map(&.column.name), "arg")
       param_types = params.map { |param| @mapper.map(param.column) }
       fields = Names.unique(query.columns.map(&.name), "column")
-      types = query.columns.map { |column| @mapper.map(column) }
+      types = query.columns.map do |column|
+        column.embed_table ? embedded_type(column, models) : @mapper.map(column)
+      end
       returns_rows = query.cmd == ":one" || query.cmd == ":many"
       if returns_rows && fields.empty?
         raise Error.new("Row-returning queries must have result columns")
@@ -96,22 +101,10 @@ module CrSQL
         emit_model = true
         if shared
           row_type, identity = shared
-          if @request.queries.any? { |other| "#{Names.constant(Names.method_name(other.name))}Row" == row_type }
-            raise Error.new("Table result type #{row_type} collides with a query result type")
-          end
-          if previous = @emitted_tables[row_type]?
-            raise Error.new("Table result type #{row_type} is ambiguous") unless previous == identity
-            emit_model = false
-          else
-            @emitted_tables[row_type] = identity
-          end
+          emit_model = register_table_model(row_type, identity)
         end
         if emit_model
-          models << "  struct #{row_type}\n"
-          fields.zip(types).each { |name, type| models << "    getter #{name} : #{type}\n" }
-          models << "\n    def initialize("
-          models << fields.zip(types).map { |name, type| "@#{name} : #{type}" }.join(", ")
-          models << ")\n    end\n  end\n\n"
+          emit_model(models, row_type, fields, types)
         end
       end
 
@@ -124,7 +117,15 @@ module CrSQL
       while param_names.includes?(result_set)
         result_set += "_"
       end
-      reads = query.columns.map { |column| @mapper.read(column, result_set) }.join(", ")
+      reads = query.columns.map do |column|
+        if column.embed_table
+          row_type_name = embedded_type(column, models).sub(/\?\z/, "")
+          read = "#{embedded_reader_name(row_type_name)}(#{result_set})"
+          column.not_null ? "#{read}.not_nil!" : read
+        else
+          @mapper.read(column, result_set)
+        end
+      end.join(", ")
       case query.cmd
       when ":one"
         emit_row_method(queries, method_name, signature, row_type, "query_one", constant, args, reads, result_set, row_type)
@@ -148,6 +149,7 @@ module CrSQL
       return nil unless @options.emit_table_models
       catalog = @request.catalog
       return nil unless catalog && !query.columns.empty?
+      return nil if query.columns.any?(&.embed_table)
       catalog.schemas.each do |schema|
         schema.tables.each do |table|
           next unless table.columns.size == query.columns.size
@@ -155,14 +157,94 @@ module CrSQL
             origin = actual.table
             origin && origin.name == table.rel.name &&
               (origin.schema.empty? ? catalog.default_schema : origin.schema) == schema.name &&
-              expected.name == actual.name && (actual.original_name.empty? || actual.original_name == expected.name) && compatible_type?(expected, actual, table.rel)
+              expected.name == actual.name && (actual.original_name.empty? || actual.original_name == expected.name) && compatible_type?(expected, actual, Protocol::Identifier.new(table.rel.name, schema.name))
           end
           next unless matches
-          prefix = schema.name == catalog.default_schema ? "" : Names.constant(schema.name)
-          return {"#{prefix}#{Names.constant(table.rel.name)}Row", "#{schema.name}.#{table.rel.name}"}
+          return {table_model_name(schema.name, table.rel.name), "#{schema.name}.#{table.rel.name}"}
         end
       end
       nil
+    end
+
+    private def emit_model(io, name, fields, types)
+      io << "  struct #{name}\n"
+      fields.zip(types).each { |field, type| io << "    getter #{field} : #{type}\n" }
+      io << "\n    def initialize("
+      io << fields.zip(types).map { |field, type| "@#{field} : #{type}" }.join(", ")
+      io << ")\n    end\n  end\n\n"
+    end
+
+    private def register_table_model(name, identity) : Bool
+      if @request.queries.any? { |other| "#{Names.constant(Names.method_name(other.name))}Row" == name }
+        raise Error.new("Table result type #{name} collides with a query result type")
+      end
+      if previous = @emitted_tables[name]?
+        raise Error.new("Table result type #{name} is ambiguous") unless previous == identity
+        false
+      else
+        @emitted_tables[name] = identity
+        true
+      end
+    end
+
+    private def table_model_name(schema, name)
+      default_schema = @request.catalog.try(&.default_schema) || "public"
+      prefix = schema == default_schema ? "" : table_constant(schema)
+      "#{prefix}#{table_constant(name)}Row"
+    end
+
+    private def table_constant(name)
+      value = Names.constant(Names.field(name, "record"))
+      value[0].ascii_number? ? "Record#{value}" : value
+    end
+
+    private def embedded_reader_name(name)
+      "__crsql_read_#{name.underscore}"
+    end
+
+    private def embedded_type(column, models) : String
+      origin = column.embed_table.not_nil!
+      catalog = @request.catalog || raise Error.new("sqlc.embed requires the database catalog")
+      schema_name = origin.schema.empty? ? catalog.default_schema : origin.schema
+      schema = catalog.schemas.find { |candidate| candidate.name == schema_name }
+      table = schema.try(&.tables.find { |candidate| candidate.rel.name == origin.name })
+      raise Error.new("Embedded table #{schema_name}.#{origin.name} was not found in the catalog") unless table
+      raise Error.new("Cannot embed a table without columns") if table.columns.empty?
+      unless table.columns.any?(&.not_null)
+        raise Error.new("Cannot detect a missing embedded #{schema_name}.#{origin.name} row: the table needs a non-null column")
+      end
+      name = table_model_name(schema_name, origin.name)
+      fields = Names.unique(table.columns.map(&.name), "column")
+      context = Protocol::Identifier.new(origin.name, schema_name)
+      types = table.columns.map { |field| @mapper.map(field, context) }
+      if register_table_model(name, "#{schema_name}.#{origin.name}")
+        emit_model(models, name, fields, types)
+      end
+      unless @embedded_readers.has_key?(name)
+        @embedded_readers[name] = build_embedded_reader(name, table, schema_name)
+      end
+      column.not_null ? name : "#{name}?"
+    end
+
+    private def build_embedded_reader(name, table, schema_name)
+      variables = table.columns.map_with_index { |_, index| "__value_#{index}" }
+      witness_index = table.columns.index(&.not_null).not_nil!
+      context = Protocol::Identifier.new(table.rel.name, schema_name)
+      String.build do |io|
+        io << "    private def #{embedded_reader_name(name)}(rs : DB::ResultSet) : #{name}?\n"
+        table.columns.zip(variables).each do |column, variable|
+          wire_type = @mapper.resolve(column, context).read_type
+          io << "      #{variable} = rs.read(#{wire_type}?)\n"
+        end
+        io << "      if #{variables[witness_index]}.nil?\n"
+        io << "        return nil if #{variables.map { |variable| "#{variable}.nil?" }.join(" && ")}\n"
+        io << "        raise DB::Error.new(#{("Unexpected null presence column in embedded #{schema_name}.#{table.rel.name}").inspect})\n      end\n"
+        reads = table.columns.zip(variables).map do |column, variable|
+          value = column.not_null ? "#{variable}.not_nil!" : variable
+          @mapper.decode(column, value, context)
+        end
+        io << "      #{name}.new(#{reads.join(", ")})\n    end\n\n"
+      end
     end
 
     private def compatible_type?(expected, actual, table) : Bool

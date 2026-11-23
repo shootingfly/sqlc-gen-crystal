@@ -70,3 +70,12 @@ COMMENT ON COLUMN typed_records.optional_amount IS '备用金额';
 COMMENT ON COLUMN typed_records.payload IS '文档内容';
 COMMENT ON COLUMN typed_records.numbers IS '数字列表';
 COMMENT ON COLUMN typed_records.email IS '邮箱地址';
+
+CREATE TABLE presence_samples (
+  active boolean NOT NULL,
+  note text
+);
+
+COMMENT ON TABLE presence_samples IS '存在标识样本表';
+COMMENT ON COLUMN presence_samples.active IS '启用状态';
+COMMENT ON COLUMN presence_samples.note IS '备注';

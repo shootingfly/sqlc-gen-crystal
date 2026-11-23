@@ -45,6 +45,11 @@ module CrSQL
     def read(column : Protocol::Column, result_set : String) : String
       mapping = resolve(column)
       value = "#{result_set}.read(#{nullable(mapping.read_type, column)})"
+      decode(column, value)
+    end
+
+    def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil) : String
+      mapping = resolve(column, table)
       if converter = mapping.converter
         @uses_converters = true
         column.not_null ? "#{converter}.from_db(#{value})" : "__crsql_from_db(#{value}, #{converter})"
@@ -123,7 +128,7 @@ module CrSQL
     end
 
     private def validate_column(column)
-      raise Error.new("sqlc.embed is not supported yet; select explicit columns with aliases") if column.embed_table
+      raise Error.new("sqlc.embed is only supported in query result columns") if column.embed_table
       raise Error.new("sqlc.slice is not supported; use PostgreSQL ANY with a typed array") if column.is_sqlc_slice
       raise Error.new("Multidimensional arrays are not supported yet") if column.array_dims > 1
     end
@@ -147,7 +152,7 @@ module CrSQL
     end
 
     private def column_identity(column, table = nil)
-      origin = column.table || table
+      origin = table || column.table
       return nil unless origin
       name = column.original_name.empty? ? column.name : column.original_name
       "#{origin.schema.empty? ? @default_schema : origin.schema}.#{origin.name}.#{name}"

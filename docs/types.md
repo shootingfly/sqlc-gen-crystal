@@ -163,4 +163,6 @@ overrides:
 
 `emit_table_models: true` 会核对物理列来源、顺序、名称、可空性、生成类型、驱动读取类型和转换器。完整表查询使用相同映射时复用表记录；即使自定义结果类型名称相同，只要读取类型或转换器不同，也保留独立的查询记录。
 
+`sqlc.embed` 中的表字段使用相同的映射规则，按物理表列应用覆盖。外连接缺失整条记录时返回 `nil`，不会调用该记录的转换器；记录存在后，各字段仍按原表可空性处理。详情见 [嵌套查询结果](embedding.md)。
+
 完整、经过真实数据库验证的配置与实现见 [sqlc.yaml](../sqlc.yaml)、[转换器示例](../examples/postgresql/types.cr) 和 [类型查询示例](../examples/postgresql/typed_queries.sql)。
