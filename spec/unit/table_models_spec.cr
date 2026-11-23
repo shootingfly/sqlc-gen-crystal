@@ -1,0 +1,54 @@
+require "../spec_helper"
+
+private def table_model_request(*, enabled = true)
+  fields = JSON.parse(%([{"name":"id","type":{"name":"int8"},"not_null":true,"table":{"name":"users"}}, {"name":"name","type":{"name":"text"},"not_null":false,"table":{"name":"users"}}]))
+  JSON.parse({
+    settings:       {engine: "postgresql"},
+    plugin_options: Base64.strict_encode({module: "Test::Store", emit_table_models: enabled}.to_json),
+    catalog:        {default_schema: "public", schemas: [{name: "public", tables: [{rel: {name: "users"}, columns: fields}]}]},
+    queries:        [
+      {name: "ListUsers", cmd: ":many", text: "SELECT * FROM users", columns: fields},
+      {name: "GetUser", cmd: ":one", text: "SELECT * FROM users LIMIT 1", columns: fields},
+    ],
+  }.to_json)
+end
+
+describe "optional table result models" do
+  it "reuses complete table rows across strict, nullable and list methods" do
+    source = generated_source(table_model_request.to_json)
+    source.scan(/struct UsersRow/).size.should eq(1)
+    source.should contain("def list_users() : Array(UsersRow)")
+    source.should contain("def get_user() : UsersRow")
+    source.should contain("def get_user?() : UsersRow?")
+    source.should_not contain("struct ListUsersRow")
+  end
+
+  it "preserves per-query models by default" do
+    source = generated_source(table_model_request(enabled: false).to_json)
+    source.should contain("struct ListUsersRow")
+    source.should contain("struct GetUserRow")
+  end
+
+  it "requires exact order, nullability, names and origins" do
+    ["partial", "nullable", "alias", "unknown_origin", "different_table", "reordered", "aliased_origin"].each do |change|
+      request = table_model_request
+      columns = request["queries"][1]["columns"].as_a
+      case change
+      when "aliased_origin"  then columns[0].as_h["original_name"] = JSON::Any.new("other_id")
+      when "partial"         then columns.pop
+      when "nullable"        then columns[0].as_h["not_null"] = JSON::Any.new(false)
+      when "alias"           then columns[0].as_h["name"] = JSON::Any.new("other_id")
+      when "unknown_origin"  then columns[0].as_h.delete("table")
+      when "different_table" then columns[0]["table"].as_h["name"] = JSON::Any.new("admins")
+      when "reordered"       then columns.reverse!
+      end
+      generated_source(request.to_json).should contain("struct GetUserRow"), change
+    end
+  end
+
+  it "rejects table and query result type collisions" do
+    request = table_model_request
+    request["queries"][1].as_h["name"] = JSON::Any.new("Users")
+    expect_raises(CrSQL::Error, /collides with a query result type/) { generated_source(request.to_json) }
+  end
+end

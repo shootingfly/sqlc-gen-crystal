@@ -13,3 +13,4 @@ sql:
         out: examples/postgresql/generated
         options:
           module: Example::Store
+          emit_table_models: true
