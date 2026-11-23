@@ -1,7 +1,7 @@
 module CrSQL
   class Generator
     COMMANDS         = %w(:one :many :exec :execrows :execresult :batchone :batchmany :batchexec :copyfrom)
-    RESERVED_METHODS = %w(initialize db transaction with_transaction class clone dup hash inspect itself object_id same? tap to_s try)
+    RESERVED_METHODS = %w(initialize db transaction with_transaction with_timeout statement_timeout class clone dup hash inspect itself object_id same? tap to_s try)
 
     def initialize(@request : Protocol::Request)
       @options = @request.options
@@ -69,18 +69,7 @@ module CrSQL
         io << "      yield Queries.new(database)\n    end\n  end\n\n"
         io << models.to_s
         io << "  class Queries\n"
-        io << "    @db : DB::Database | DB::Connection\n"
-        io << "    @transaction : DB::Transaction?\n\n"
-        io << "    def initialize(source : DB::Database | DB::Connection | DB::Transaction)\n"
-        io << "      if source.is_a?(DB::Transaction)\n"
-        io << "        @db = source.connection\n        @transaction = source\n"
-        io << "      else\n        @db = source\n        @transaction = nil\n      end\n    end\n\n"
-        io << "    def with_transaction(transaction : DB::Transaction) : Queries\n"
-        io << "      Queries.new(transaction)\n    end\n\n"
-        io << "    def transaction(&)\n"
-        io << "      context = @transaction || @db\n"
-        io << "      context.transaction do |transaction|\n"
-        io << "        yield Queries.new(transaction)\n      end\n    end\n\n"
+        io << RuntimeQueries::SETUP
         emit_converters(io) if @mapper.uses_converters || !@mapper.enums.used.empty?
         emit_enum_array_decoder(io) if @mapper.uses_enum_arrays
         emit_array_decoder(io) if @mapper.uses_arrays
@@ -132,6 +121,10 @@ module CrSQL
       while param_names.includes?(result_set)
         result_set += "_"
       end
+      executor = "__crsql_executor"
+      while param_names.includes?(executor)
+        executor += "_"
+      end
       reads = query.columns.map do |column|
         if column.embed_table
           row_type_name = embedded_type(column, models).sub(/\?\z/, "")
@@ -157,24 +150,26 @@ module CrSQL
       setup, statement, arguments = query_arguments(query, params, param_names, constant, param_names)
       case query.cmd
       when ":one"
-        emit_row_method(queries, method_name, signature, row_type, "query_one", statement, arguments, reads, result_set, row_type, setup)
-        emit_row_method(queries, "#{method_name}?", signature, "#{row_type}?", "query_one?", statement, arguments, reads, result_set, row_type, setup)
+        emit_row_method(queries, method_name, signature, row_type, "query_one", statement, arguments, reads, result_set, row_type, setup, executor)
+        emit_row_method(queries, "#{method_name}?", signature, "#{row_type}?", "query_one?", statement, arguments, reads, result_set, row_type, setup, executor)
       when ":many"
-        emit_row_method(queries, method_name, signature, "Array(#{row_type})", "query_all", statement, arguments, reads, result_set, row_type, setup)
+        emit_row_method(queries, method_name, signature, "Array(#{row_type})", "query_all", statement, arguments, reads, result_set, row_type, setup, executor)
         block_signature = signature.empty? ? "&" : "#{signature}, &"
         queries << "    def #{method_name}(#{block_signature}) : Nil\n"
         queries << setup
-        queries << "      @db.query_each(#{statement}#{arguments}) do |#{result_set}|\n"
-        queries << "        yield #{row_type}.new(#{reads})\n      end\n      nil\n    end\n\n"
+        queries << "      __crsql_execute do |#{executor}|\n"
+        queries << "        #{executor}.query_each(#{statement}#{arguments}) do |#{result_set}|\n"
+        queries << "          yield #{row_type}.new(#{reads})\n        end\n        nil\n      end\n    end\n\n"
       when ":exec", ":execrows", ":execresult"
         return_type = {":exec" => "Nil", ":execrows" => "Int64", ":execresult" => "DB::ExecResult"}[query.cmd]
         queries << "    def #{method_name}(#{signature}) : #{return_type}\n"
         queries << setup
-        queries << "      @db.exec(#{statement}#{arguments})"
+        queries << "      __crsql_execute do |#{executor}|\n"
+        queries << "        #{executor}.exec(#{statement}#{arguments})"
         queries << ".rows_affected" if query.cmd == ":execrows"
         queries << "\n"
-        queries << "      nil\n" if query.cmd == ":exec"
-        queries << "    end\n\n"
+        queries << "        nil\n" if query.cmd == ":exec"
+        queries << "      end\n    end\n\n"
       end
     end
 
@@ -191,9 +186,8 @@ module CrSQL
         @mapper.bind(params[index].column, "__crsql_item.#{names[index]}")
       end
       io << "    def #{method_name}(items : Enumerable(#{params_type})) : Int64\n"
-      io << "      __crsql_context = @transaction || @db\n"
-      io << "      __crsql_context.transaction do |__crsql_tx|\n"
-      io << "        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy(#{plan.statement.inspect})\n"
+      io << "      __crsql_execute(transactional: true) do |__crsql_executor|\n"
+      io << "        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy(#{plan.statement.inspect})\n"
       io << "        begin\n          items.each do |__crsql_item|\n"
       io << "            __crsql_line = String.build do |__crsql_io|\n"
       values.each_with_index do |value, index|
@@ -203,7 +197,7 @@ module CrSQL
       io << "              __crsql_io << '\\n'\n            end\n"
       io << "            __crsql_writer << __crsql_line\n          end\n"
       io << "          __crsql_writer.__crsql_finish\n        ensure\n          __crsql_writer.close\n        end\n"
-      io << "      end || 0_i64\n    end\n\n"
+      io << "      end\n    rescue DB::Rollback\n      0_i64\n    end\n\n"
     end
 
     private def emit_copy_finish(io)
@@ -371,12 +365,14 @@ module CrSQL
           io << "      __crsql_results = [] of #{type}\n" unless block
           io << "      items.each do |__crsql_item|\n"
           io << setup.gsub(/^/m, "  ") unless setup.empty?
-          io << "        __crsql_result = @db.#{action}(#{statement}#{args})"
+          io << "        __crsql_result = __crsql_execute do |__crsql_executor|\n"
+          io << "          __crsql_executor.#{action}(#{statement}#{args})"
           if operation == "exec"
             io << "\n"
           else
-            io << " do |#{result_set}|\n          #{row_type}.new(#{reads})\n        end\n"
+            io << " do |#{result_set}|\n            #{row_type}.new(#{reads})\n          end\n"
           end
+          io << "        end\n"
           io << (block ? "        yield __crsql_result\n" : "        __crsql_results << __crsql_result\n")
           io << "      end\n      #{block ? "nil" : "__crsql_results"}\n    end\n\n"
         end
@@ -695,12 +691,13 @@ module CrSQL
       CRYSTAL
     end
 
-    private def emit_row_method(io, name, signature, return_type, operation, constant, args, reads, result_set, row_type, setup = "")
+    private def emit_row_method(io, name, signature, return_type, operation, constant, args, reads, result_set, row_type, setup = "", executor = "__crsql_executor")
       io << "    def #{name}(#{signature}) : #{return_type}\n"
       io << setup
-      io << "      @db.#{operation}(#{constant}#{args}) do |#{result_set}|\n"
-      io << "        #{row_type}.new(#{reads})\n"
-      io << "      end\n    end\n\n"
+      io << "      __crsql_execute do |#{executor}|\n"
+      io << "        #{executor}.#{operation}(#{constant}#{args}) do |#{result_set}|\n"
+      io << "          #{row_type}.new(#{reads})\n"
+      io << "        end\n      end\n    end\n\n"
     end
   end
 end

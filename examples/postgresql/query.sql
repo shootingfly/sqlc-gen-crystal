@@ -197,3 +197,24 @@ SELECT sqlc.embed(a), sqlc.embed(c) FROM authors a LEFT JOIN common_values c ON 
 
 -- name: ExtraScalarTypes :one
 SELECT sqlc.arg(document)::xml AS document, sqlc.arg(object_id)::oid AS object_id;
+
+-- name: ReadStatementTimeout :one
+SELECT current_setting('statement_timeout')::text AS configured_timeout, pg_backend_pid()::integer AS backend_id;
+
+-- name: WaitForValue :one
+SELECT 1::integer AS value FROM pg_sleep(sqlc.arg(seconds)::double precision);
+
+-- name: WaitForValues :many
+SELECT i::integer AS value FROM pg_sleep(sqlc.arg(seconds)::double precision), generate_series(1, 3) AS i;
+
+-- name: RenameAuthorAfterWait :execrows
+UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id)
+  AND (SELECT count(*) FROM pg_sleep(sqlc.arg(seconds)::double precision)) = 1;
+
+-- name: BatchCreateAuthorsAfterWait :batchone
+INSERT INTO authors (name, bio)
+SELECT sqlc.arg(name)::text, sqlc.narg(bio)::text FROM pg_sleep(sqlc.arg(seconds)::double precision)
+RETURNING *;
+
+-- name: TimeoutParameterNames :one
+SELECT sqlc.arg(statement_timeout)::integer AS setting_value, sqlc.arg(__crsql_executor)::text AS value;

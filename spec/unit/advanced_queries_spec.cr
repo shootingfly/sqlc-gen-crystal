@@ -41,7 +41,7 @@ describe "advanced query generation" do
   it "offers block-based row streaming alongside materialized many results" do
     source = generated_source(dynamic_request)
     source.should contain("def find_users(*, ids : Array(Int64), name : String, &) : Nil")
-    source.should contain("@db.query_each(")
+    source.should contain("__crsql_executor.query_each(")
     source.should contain("yield FindUsersRow.new(")
   end
 
@@ -50,7 +50,7 @@ describe "advanced query generation" do
     source.should contain("struct FindUsersParams")
     source.should contain("def find_users(items : Enumerable(FindUsersParams)) : Array(FindUsersRow)")
     source.should contain("def find_users?(items : Enumerable(FindUsersParams), &) : Nil")
-    source.should contain("@db.query_one?(")
+    source.should contain("__crsql_executor.query_one?(")
     source.should contain("__crsql_item.ids.map")
   end
 
@@ -83,7 +83,7 @@ describe "advanced query generation" do
   it "supports parameterless batches without inventing a bound argument" do
     source = generated_source(request_with(%([{"name":"Count","cmd":":batchone","text":"SELECT 1","columns":[{"name":"total","type":{"name":"int4"},"not_null":true}]}])))
     source.should contain("struct CountParams")
-    source.should contain("@db.query_one(COUNT_SQL)")
+    source.should contain("__crsql_executor.query_one(COUNT_SQL)")
   end
 
   it "escapes COPY schema and column identifiers instead of interpreting them as code" do

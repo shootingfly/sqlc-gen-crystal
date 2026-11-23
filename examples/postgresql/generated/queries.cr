@@ -515,11 +515,60 @@ module Example::Store
     end
   end
 
+  struct ReadStatementTimeoutRow
+    getter configured_timeout : String
+    getter backend_id : Int32
+
+    def initialize(@configured_timeout : String, @backend_id : Int32)
+    end
+  end
+
+  struct WaitForValueRow
+    getter value : Int32
+
+    def initialize(@value : Int32)
+    end
+  end
+
+  struct WaitForValuesRow
+    getter value : Int32
+
+    def initialize(@value : Int32)
+    end
+  end
+
+  struct BatchCreateAuthorsAfterWaitParams
+    getter name : String
+    getter bio : String?
+    getter seconds : Float64
+
+    def initialize(@name : String, @bio : String?, @seconds : Float64)
+    end
+  end
+
+  struct TimeoutParameterNamesRow
+    getter setting_value : Int32
+    getter value : String
+
+    def initialize(@setting_value : Int32, @value : String)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
+    @statement_timeout_ms : Int32?
 
-    def initialize(source : DB::Database | DB::Connection | DB::Transaction)
+    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil)
+      @statement_timeout_ms = statement_timeout.try do |duration|
+        nanoseconds = duration.to_nanoseconds
+        raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+        milliseconds = (nanoseconds + 999_999) // 1_000_000
+        if milliseconds > Int32::MAX
+          raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
+        end
+        milliseconds.to_i32
+      end
       if source.is_a?(DB::Transaction)
         @db = source.connection
         @transaction = source
@@ -529,15 +578,58 @@ module Example::Store
       end
     end
 
+    def statement_timeout : Time::Span?
+      @statement_timeout_ms.try(&.milliseconds)
+    end
+
+    def with_timeout(duration : Time::Span?) : Queries
+      Queries.new(@transaction || @db, statement_timeout: duration)
+    end
+
     def with_transaction(transaction : DB::Transaction) : Queries
-      Queries.new(transaction)
+      Queries.new(transaction, statement_timeout: statement_timeout)
     end
 
     def transaction(&)
       context = @transaction || @db
       context.transaction do |transaction|
-        yield Queries.new(transaction)
+        yield Queries.new(transaction, statement_timeout: statement_timeout)
       end
+    end
+
+    private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      timeout = @statement_timeout_ms
+      return yield @db unless timeout || transactional
+
+      context = @transaction || @db
+      result : Tuple(U)? = nil
+      context.transaction do |transaction|
+        connection = transaction.connection
+        previous = if timeout
+                     connection.query_one("SELECT pg_catalog.current_setting('statement_timeout')", as: String)
+                   end
+        if timeout
+          connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", "#{timeout}ms", as: String)
+        end
+        failed = false
+        begin
+          result = {yield connection}
+        rescue error
+          failed = true
+          raise error
+        ensure
+          # On failure the transaction/savepoint rollback restores SET LOCAL.
+          # Normal non-local block exits still need explicit restoration.
+          if previous && !failed
+            connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", previous, as: String)
+          end
+        end
+      end
+      if completed = result
+        return completed[0]
+      end
+      # crystal-db consumes this control signal; retain the query's behavior.
+      raise DB::Rollback.new
     end
 
     private def __crsql_from_db(value, converter)
@@ -827,322 +919,412 @@ module Example::Store
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio)\nVALUES ($1, $2)\nRETURNING id, name, bio, active"
 
     def create_author(*, name : String, bio : String?) : AuthorsRow
-      @db.query_one(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
-        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
+          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     def create_author?(*, name : String, bio : String?) : AuthorsRow?
-      @db.query_one?(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
-        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
+          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     GET_AUTHOR_SQL = "SELECT id, name, bio, active FROM authors WHERE id = $1"
 
     def get_author(*, id : Int64) : AuthorsRow
-      @db.query_one(GET_AUTHOR_SQL, id) do |__sqlc_rs|
-        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_AUTHOR_SQL, id) do |__sqlc_rs|
+          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     def get_author?(*, id : Int64) : AuthorsRow?
-      @db.query_one?(GET_AUTHOR_SQL, id) do |__sqlc_rs|
-        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_AUTHOR_SQL, id) do |__sqlc_rs|
+          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     FIND_AUTHOR_BY_NAME_SQL = "SELECT id, name FROM authors WHERE name = $1"
 
     def find_author_by_name(*, name : String) : FindAuthorByNameRow
-      @db.query_one(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
-        FindAuthorByNameRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
+          FindAuthorByNameRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
     def find_author_by_name?(*, name : String) : FindAuthorByNameRow?
-      @db.query_one?(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
-        FindAuthorByNameRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
+          FindAuthorByNameRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
     LIST_AUTHORS_SQL = "SELECT id, name, bio, active FROM authors ORDER BY id"
 
     def list_authors : Array(AuthorsRow)
-      @db.query_all(LIST_AUTHORS_SQL) do |__sqlc_rs|
-        AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_AUTHORS_SQL) do |__sqlc_rs|
+          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     def list_authors(&) : Nil
-      @db.query_each(LIST_AUTHORS_SQL) do |__sqlc_rs|
-        yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_AUTHORS_SQL) do |__sqlc_rs|
+          yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
+        nil
       end
-      nil
     end
 
     RENAME_AUTHOR_SQL = "UPDATE authors SET name = $1 WHERE id = $2"
 
     def rename_author(*, name : String, id : Int64) : Int64
-      @db.exec(RENAME_AUTHOR_SQL, name, id).rows_affected
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(RENAME_AUTHOR_SQL, name, id).rows_affected
+      end
     end
 
     DEACTIVATE_AUTHOR_SQL = "UPDATE authors SET active = false WHERE id = $1"
 
     def deactivate_author(*, id : Int64) : Nil
-      @db.exec(DEACTIVATE_AUTHOR_SQL, id)
-      nil
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(DEACTIVATE_AUTHOR_SQL, id)
+        nil
+      end
     end
 
     DELETE_AUTHOR_SQL = "DELETE FROM authors WHERE id = $1"
 
     def delete_author(*, id : Int64) : DB::ExecResult
-      @db.exec(DELETE_AUTHOR_SQL, id)
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(DELETE_AUTHOR_SQL, id)
+      end
     end
 
     CREATE_BOOK_SQL = "INSERT INTO books (author_id, title)\nVALUES ($1, $2)\nRETURNING id, author_id, title"
 
     def create_book(*, author_id : Int64, title : String) : BooksRow
-      @db.query_one(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
-        BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
+          BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
     def create_book?(*, author_id : Int64, title : String) : BooksRow?
-      @db.query_one?(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
-        BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
+          BooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
     LIST_AUTHOR_BOOKS_SQL = "SELECT authors.id AS author_id, books.id AS book_id, books.title\nFROM authors LEFT JOIN books ON books.author_id = authors.id\nORDER BY authors.id, books.id"
 
     def list_author_books : Array(ListAuthorBooksRow)
-      @db.query_all(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        ListAuthorBooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          ListAuthorBooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+        end
       end
     end
 
     def list_author_books(&) : Nil
-      @db.query_each(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        yield ListAuthorBooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          yield ListAuthorBooksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+        end
+        nil
       end
-      nil
     end
 
     COUNT_AUTHORS_SQL = "SELECT count(*) AS total FROM authors"
 
     def count_authors : CountAuthorsRow
-      @db.query_one(COUNT_AUTHORS_SQL) do |__sqlc_rs|
-        CountAuthorsRow.new(__sqlc_rs.read(Int64))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(COUNT_AUTHORS_SQL) do |__sqlc_rs|
+          CountAuthorsRow.new(__sqlc_rs.read(Int64))
+        end
       end
     end
 
     def count_authors? : CountAuthorsRow?
-      @db.query_one?(COUNT_AUTHORS_SQL) do |__sqlc_rs|
-        CountAuthorsRow.new(__sqlc_rs.read(Int64))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(COUNT_AUTHORS_SQL) do |__sqlc_rs|
+          CountAuthorsRow.new(__sqlc_rs.read(Int64))
+        end
       end
     end
 
     FIND_AUTHORS_BY_IDS_SQL = "SELECT id, name FROM authors\nWHERE id = ANY($1::bigint[]) ORDER BY id"
 
     def find_authors_by_ids(*, ids : Array(Int64?)) : Array(FindAuthorsByIdsRow)
-      @db.query_all(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
-        FindAuthorsByIdsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
+          FindAuthorsByIdsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
     def find_authors_by_ids(*, ids : Array(Int64?), &) : Nil
-      @db.query_each(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
-        yield FindAuthorsByIdsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
+          yield FindAuthorsByIdsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
+        nil
       end
-      nil
     end
 
     ROUND_TRIP_TYPES_SQL = "SELECT\n  $1::smallint AS small_value,\n  $2::integer AS integer_value,\n  $3::bigint AS big_value,\n  $4::real AS real_value,\n  $5::double precision AS double_value,\n  $6::boolean AS bool_value,\n  $7::text AS text_value,\n  $8::bytea AS bytes_value,\n  $9::date AS date_value,\n  $10::timestamp AS timestamp_value,\n  $11::timestamptz AS zoned_value,\n  $12::uuid AS uuid_value,\n  $13::json AS json_value,\n  $14::jsonb AS jsonb_value,\n  $15::numeric AS numeric_value,\n  $16::interval AS interval_value"
 
     def round_trip_types(*, small_value : Int16, integer_value : Int32, big_value : Int64, real_value : Float32, double_value : Float64, bool_value : Bool, text_value : String, bytes_value : Bytes, date_value : Time, timestamp_value : Time, zoned_value : Time, uuid_value : UUID, json_value : JSON::Any, jsonb_value : JSON::Any, numeric_value : PG::Numeric, interval_value : PG::Interval) : RoundTripTypesRow
-      @db.query_one(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
-        RoundTripTypesRow.new(__sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(String), __sqlc_rs.read(Bytes), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(UUID), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(PG::Numeric), __sqlc_rs.read(PG::Interval))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
+          RoundTripTypesRow.new(__sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(String), __sqlc_rs.read(Bytes), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(UUID), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(PG::Numeric), __sqlc_rs.read(PG::Interval))
+        end
       end
     end
 
     def round_trip_types?(*, small_value : Int16, integer_value : Int32, big_value : Int64, real_value : Float32, double_value : Float64, bool_value : Bool, text_value : String, bytes_value : Bytes, date_value : Time, timestamp_value : Time, zoned_value : Time, uuid_value : UUID, json_value : JSON::Any, jsonb_value : JSON::Any, numeric_value : PG::Numeric, interval_value : PG::Interval) : RoundTripTypesRow?
-      @db.query_one?(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
-        RoundTripTypesRow.new(__sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(String), __sqlc_rs.read(Bytes), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(UUID), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(PG::Numeric), __sqlc_rs.read(PG::Interval))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
+          RoundTripTypesRow.new(__sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(String), __sqlc_rs.read(Bytes), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(UUID), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(JSON::Any), __sqlc_rs.read(PG::Numeric), __sqlc_rs.read(PG::Interval))
+        end
       end
     end
 
     ECHO_ARRAY_SQL = "SELECT $1::integer[] AS items"
 
     def echo_array(*, items : Array(Int32?)) : EchoArrayRow
-      @db.query_one(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
-        EchoArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
+          EchoArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def echo_array?(*, items : Array(Int32?)) : EchoArrayRow?
-      @db.query_one?(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
-        EchoArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
+          EchoArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     ECHO_NULLABLE_ARRAY_SQL = "INSERT INTO array_values (id, items)\nVALUES (1, $1::integer[])\nON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items\nRETURNING items"
 
     def echo_nullable_array(*, items : Array(Int32?)?) : EchoNullableArrayRow
-      @db.query_one(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
-        EchoNullableArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
+          EchoNullableArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def echo_nullable_array?(*, items : Array(Int32?)?) : EchoNullableArrayRow?
-      @db.query_one?(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
-        EchoNullableArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
+          EchoNullableArrayRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     LITERAL_TEXT_SQL = "SELECT '\#{not_crystal_code}'::text AS value"
 
     def literal_text : LiteralTextRow
-      @db.query_one(LITERAL_TEXT_SQL) do |__sqlc_rs|
-        LiteralTextRow.new(__sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(LITERAL_TEXT_SQL) do |__sqlc_rs|
+          LiteralTextRow.new(__sqlc_rs.read(String))
+        end
       end
     end
 
     def literal_text? : LiteralTextRow?
-      @db.query_one?(LITERAL_TEXT_SQL) do |__sqlc_rs|
-        LiteralTextRow.new(__sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(LITERAL_TEXT_SQL) do |__sqlc_rs|
+          LiteralTextRow.new(__sqlc_rs.read(String))
+        end
       end
     end
 
     ECHO_NULLABLE_DOCUMENT_SQL = "INSERT INTO document_values (id, payload)\nVALUES (1, $1::jsonb)\nON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload\nRETURNING payload"
 
     def echo_nullable_document(*, payload : JSON::Any?) : EchoNullableDocumentRow
-      @db.query_one(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
-        EchoNullableDocumentRow.new(__sqlc_rs.read(JSON::Any?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
+          EchoNullableDocumentRow.new(__sqlc_rs.read(JSON::Any?))
+        end
       end
     end
 
     def echo_nullable_document?(*, payload : JSON::Any?) : EchoNullableDocumentRow?
-      @db.query_one?(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
-        EchoNullableDocumentRow.new(__sqlc_rs.read(JSON::Any?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
+          EchoNullableDocumentRow.new(__sqlc_rs.read(JSON::Any?))
+        end
       end
     end
 
     UNUSUAL_NAMES_SQL = "SELECT\n  $1::text AS \"class\",\n  $2::text AS \"to_s\",\n  1::integer AS \"user-id\",\n  2::integer AS user_id,\n  3::integer AS \"3d\""
 
     def unusual_names(*, rs : String, __sqlc_rs : String) : UnusualNamesRow
-      @db.query_one(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
-        UnusualNamesRow.new(__sqlc_rs_.read(String), __sqlc_rs_.read(String), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
+          UnusualNamesRow.new(__sqlc_rs_.read(String), __sqlc_rs_.read(String), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32))
+        end
       end
     end
 
     def unusual_names?(*, rs : String, __sqlc_rs : String) : UnusualNamesRow?
-      @db.query_one?(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
-        UnusualNamesRow.new(__sqlc_rs_.read(String), __sqlc_rs_.read(String), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
+          UnusualNamesRow.new(__sqlc_rs_.read(String), __sqlc_rs_.read(String), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32), __sqlc_rs_.read(Int32))
+        end
       end
     end
 
     ROUND_TRIP_ARRAYS_SQL = "SELECT\n  $1::smallint[] AS small_values,\n  $2::bigint[] AS big_values,\n  $3::real[] AS real_values,\n  $4::double precision[] AS double_values,\n  $5::boolean[] AS bool_values,\n  $6::text[] AS text_values,\n  $7::date[] AS date_values,\n  $8::timestamp[] AS timestamp_values,\n  $9::timestamptz[] AS zoned_values,\n  $10::numeric[] AS numeric_values"
 
     def round_trip_arrays(*, small_values : Array(Int16?), big_values : Array(Int64?), real_values : Array(Float32?), double_values : Array(Float64?), bool_values : Array(Bool?), text_values : Array(String?), date_values : Array(Time?), timestamp_values : Array(Time?), zoned_values : Array(Time?), numeric_values : Array(PG::Numeric?)) : RoundTripArraysRow
-      @db.query_one(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
-        RoundTripArraysRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int16?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Bool?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(String?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(PG::Numeric?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
+          RoundTripArraysRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int16?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Bool?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(String?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(PG::Numeric?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def round_trip_arrays?(*, small_values : Array(Int16?), big_values : Array(Int64?), real_values : Array(Float32?), double_values : Array(Float64?), bool_values : Array(Bool?), text_values : Array(String?), date_values : Array(Time?), timestamp_values : Array(Time?), zoned_values : Array(Time?), numeric_values : Array(PG::Numeric?)) : RoundTripArraysRow?
-      @db.query_one?(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
-        RoundTripArraysRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int16?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Bool?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(String?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(PG::Numeric?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
+          RoundTripArraysRow.new(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int16?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Int64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Float64?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Bool?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(String?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(Time?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array.not_nil!, Array(PG::Numeric?), 1, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     LIST_NESTED_AUTHOR_BOOKS_SQL = "SELECT 41::integer AS before_marker, a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title, 99::integer AS marker\nFROM authors a LEFT JOIN books b ON b.author_id = a.id\nORDER BY a.id, b.id"
 
     def list_nested_author_books : Array(ListNestedAuthorBooksRow)
-      @db.query_all(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        ListNestedAuthorBooksRow.new(__sqlc_rs.read(Int32), __crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs), __sqlc_rs.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          ListNestedAuthorBooksRow.new(__sqlc_rs.read(Int32), __crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs), __sqlc_rs.read(Int32))
+        end
       end
     end
 
     def list_nested_author_books(&) : Nil
-      @db.query_each(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        yield ListNestedAuthorBooksRow.new(__sqlc_rs.read(Int32), __crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs), __sqlc_rs.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          yield ListNestedAuthorBooksRow.new(__sqlc_rs.read(Int32), __crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs), __sqlc_rs.read(Int32))
+        end
+        nil
       end
-      nil
     end
 
     GET_NESTED_AUTHOR_BOOK_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a INNER JOIN books b ON b.author_id = a.id\nWHERE b.id = $1"
 
     def get_nested_author_book(*, id : Int64) : GetNestedAuthorBookRow
-      @db.query_one(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
-        GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
+          GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
       end
     end
 
     def get_nested_author_book?(*, id : Int64) : GetNestedAuthorBookRow?
-      @db.query_one?(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
-        GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
+          GetNestedAuthorBookRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
       end
     end
 
     LIST_NESTED_SELF_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, other.id, other.name, other.bio, other.active\nFROM authors a LEFT JOIN authors other ON other.id = a.id + 1\nORDER BY a.id"
 
     def list_nested_self_join : Array(ListNestedSelfJoinRow)
-      @db.query_all(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
-        ListNestedSelfJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_authors_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
+          ListNestedSelfJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_authors_row(__sqlc_rs))
+        end
       end
     end
 
     def list_nested_self_join(&) : Nil
-      @db.query_each(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
-        yield ListNestedSelfJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_authors_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
+          yield ListNestedSelfJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_authors_row(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     LIST_NESTED_RIGHT_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a RIGHT JOIN books b ON a.id = -b.author_id\nORDER BY b.id"
 
     def list_nested_right_join : Array(ListNestedRightJoinRow)
-      @db.query_all(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
-        ListNestedRightJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
+          ListNestedRightJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
       end
     end
 
     def list_nested_right_join(&) : Nil
-      @db.query_each(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
-        yield ListNestedRightJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
+          yield ListNestedRightJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     LIST_NESTED_FULL_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a FULL JOIN books b ON a.id = -b.author_id\nORDER BY a.id NULLS LAST, b.id NULLS LAST"
 
     def list_nested_full_join : Array(ListNestedFullJoinRow)
-      @db.query_all(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
-        ListNestedFullJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
+          ListNestedFullJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
       end
     end
 
     def list_nested_full_join(&) : Nil
-      @db.query_each(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
-        yield ListNestedFullJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
+          yield ListNestedFullJoinRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_books_row(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     LIST_NESTED_PRESENCE_SQL = "SELECT p.active, p.note, 17::integer AS marker\nFROM authors a LEFT JOIN presence_samples p ON p.active = false\nORDER BY a.id"
 
     def list_nested_presence : Array(ListNestedPresenceRow)
-      @db.query_all(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
-        ListNestedPresenceRow.new(__crsql_read_presence_samples_row(__sqlc_rs), __sqlc_rs.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
+          ListNestedPresenceRow.new(__crsql_read_presence_samples_row(__sqlc_rs), __sqlc_rs.read(Int32))
+        end
       end
     end
 
     def list_nested_presence(&) : Nil
-      @db.query_each(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
-        yield ListNestedPresenceRow.new(__crsql_read_presence_samples_row(__sqlc_rs), __sqlc_rs.read(Int32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
+          yield ListNestedPresenceRow.new(__crsql_read_presence_samples_row(__sqlc_rs), __sqlc_rs.read(Int32))
+        end
+        nil
       end
-      nil
     end
 
     FIND_AUTHORS_BY_LIST_SQL = "SELECT id, name FROM authors\nWHERE name <> $1 AND id IN ($2)\n  AND (name IN ($3) OR id IN ($2))\n  AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */\nORDER BY id"
@@ -1181,8 +1363,10 @@ module Example::Store
         end
         __crsql_dynamic_io << "))\n  AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */\nORDER BY id"
       end
-      @db.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        FindAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          FindAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
       end
     end
 
@@ -1220,10 +1404,12 @@ module Example::Store
         end
         __crsql_dynamic_io << "))\n  AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */\nORDER BY id"
       end
-      @db.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        yield FindAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          yield FindAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        end
+        nil
       end
-      nil
     end
 
     DELETE_AUTHORS_BY_LIST_SQL = "DELETE FROM authors WHERE id IN ($1) AND name <> $2"
@@ -1248,7 +1434,9 @@ module Example::Store
         __crsql_dynamic_io << '$' << __crsql_dynamic_slot_2
         __crsql_dynamic_io << ""
       end
-      @db.exec(__crsql_dynamic_sql, args: __crsql_dynamic_args).rows_affected
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(__crsql_dynamic_sql, args: __crsql_dynamic_args).rows_affected
+      end
     end
 
     BATCH_CREATE_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active"
@@ -1256,8 +1444,10 @@ module Example::Store
     def batch_create_authors(items : Enumerable(BatchCreateAuthorsParams)) : Array(AuthorsRow)
       __crsql_results = [] of AuthorsRow
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
-          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1266,8 +1456,10 @@ module Example::Store
 
     def batch_create_authors(items : Enumerable(BatchCreateAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
-          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         yield __crsql_result
       end
@@ -1277,8 +1469,10 @@ module Example::Store
     def batch_create_authors?(items : Enumerable(BatchCreateAuthorsParams)) : Array(AuthorsRow?)
       __crsql_results = [] of AuthorsRow?
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
-          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1287,8 +1481,10 @@ module Example::Store
 
     def batch_create_authors?(items : Enumerable(BatchCreateAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
-          AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_CREATE_AUTHORS_SQL, __crsql_item.name, __crsql_item.bio) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         yield __crsql_result
       end
@@ -1300,8 +1496,10 @@ module Example::Store
     def batch_find_authors(items : Enumerable(BatchFindAuthorsParams)) : Array(BatchFindAuthorsRow)
       __crsql_results = [] of BatchFindAuthorsRow
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
-          BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
+            BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1310,8 +1508,10 @@ module Example::Store
 
     def batch_find_authors(items : Enumerable(BatchFindAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
-          BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
+            BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         yield __crsql_result
       end
@@ -1321,8 +1521,10 @@ module Example::Store
     def batch_find_authors?(items : Enumerable(BatchFindAuthorsParams)) : Array(BatchFindAuthorsRow?)
       __crsql_results = [] of BatchFindAuthorsRow?
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
-          BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
+            BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1331,8 +1533,10 @@ module Example::Store
 
     def batch_find_authors?(items : Enumerable(BatchFindAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
-          BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_FIND_AUTHORS_SQL, __crsql_item.name) do |__sqlc_rs|
+            BatchFindAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         yield __crsql_result
       end
@@ -1344,8 +1548,10 @@ module Example::Store
     def batch_list_authors(items : Enumerable(BatchListAuthorsParams)) : Array(Array(BatchListAuthorsRow))
       __crsql_results = [] of Array(BatchListAuthorsRow)
       items.each do |__crsql_item|
-        __crsql_result = @db.query_all(BATCH_LIST_AUTHORS_SQL, __crsql_item.min_id) do |__sqlc_rs|
-          BatchListAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(BATCH_LIST_AUTHORS_SQL, __crsql_item.min_id) do |__sqlc_rs|
+            BatchListAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1354,8 +1560,10 @@ module Example::Store
 
     def batch_list_authors(items : Enumerable(BatchListAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_all(BATCH_LIST_AUTHORS_SQL, __crsql_item.min_id) do |__sqlc_rs|
-          BatchListAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(BATCH_LIST_AUTHORS_SQL, __crsql_item.min_id) do |__sqlc_rs|
+            BatchListAuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         yield __crsql_result
       end
@@ -1367,7 +1575,9 @@ module Example::Store
     def batch_rename_authors(items : Enumerable(BatchRenameAuthorsParams)) : Array(DB::ExecResult)
       __crsql_results = [] of DB::ExecResult
       items.each do |__crsql_item|
-        __crsql_result = @db.exec(BATCH_RENAME_AUTHORS_SQL, __crsql_item.name, __crsql_item.id)
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(BATCH_RENAME_AUTHORS_SQL, __crsql_item.name, __crsql_item.id)
+        end
         __crsql_results << __crsql_result
       end
       __crsql_results
@@ -1375,7 +1585,9 @@ module Example::Store
 
     def batch_rename_authors(items : Enumerable(BatchRenameAuthorsParams), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.exec(BATCH_RENAME_AUTHORS_SQL, __crsql_item.name, __crsql_item.id)
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(BATCH_RENAME_AUTHORS_SQL, __crsql_item.name, __crsql_item.id)
+        end
         yield __crsql_result
       end
       nil
@@ -1400,8 +1612,10 @@ module Example::Store
           end
           __crsql_dynamic_io << ") ORDER BY id"
         end
-        __crsql_result = @db.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-          BatchAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            BatchAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -1424,8 +1638,10 @@ module Example::Store
           end
           __crsql_dynamic_io << ") ORDER BY id"
         end
-        __crsql_result = @db.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-          BatchAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            BatchAuthorsByListRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
         end
         yield __crsql_result
       end
@@ -1435,9 +1651,8 @@ module Example::Store
     COPY_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2)"
 
     def copy_authors(items : Enumerable(CopyAuthorsParams)) : Int64
-      __crsql_context = @transaction || @db
-      __crsql_context.transaction do |__crsql_tx|
-        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
+      __crsql_execute(transactional: true) do |__crsql_executor|
+        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
         begin
           items.each do |__crsql_item|
             __crsql_line = String.build do |__crsql_io|
@@ -1452,15 +1667,16 @@ module Example::Store
         ensure
           __crsql_writer.close
         end
-      end || 0_i64
+      end
+    rescue DB::Rollback
+      0_i64
     end
 
     COPY_ARRAY_SAMPLES_SQL = "INSERT INTO array_samples (id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9, $10, $11)"
 
     def copy_array_samples(items : Enumerable(CopyArraySamplesParams)) : Int64
-      __crsql_context = @transaction || @db
-      __crsql_context.transaction do |__crsql_tx|
-        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"array_samples\" (\"id\", \"matrix\", \"cube\", \"statuses\", \"uuids\", \"data\", \"payload\", \"amount\", \"duration\", \"moment\", \"enabled\") FROM STDIN")
+      __crsql_execute(transactional: true) do |__crsql_executor|
+        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"array_samples\" (\"id\", \"matrix\", \"cube\", \"statuses\", \"uuids\", \"data\", \"payload\", \"amount\", \"duration\", \"moment\", \"enabled\") FROM STDIN")
         begin
           items.each do |__crsql_item|
             __crsql_line = String.build do |__crsql_io|
@@ -1493,101 +1709,126 @@ module Example::Store
         ensure
           __crsql_writer.close
         end
-      end || 0_i64
+      end
+    rescue DB::Rollback
+      0_i64
     end
 
     GET_ARRAY_SAMPLE_SQL = "SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1"
 
     def get_array_sample(*, id : Int64) : ArraySamplesRow
-      @db.query_one(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
-        ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
+          ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+        end
       end
     end
 
     def get_array_sample?(*, id : Int64) : ArraySamplesRow?
-      @db.query_one?(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
-        ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
+          ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+        end
       end
     end
 
     SAVE_ARRAY_SAMPLE_SQL = "INSERT INTO array_samples (id, matrix, cube, statuses, uuids)\nVALUES ($1, $2, $3, $4, $5)\nON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids\nRETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled"
 
     def save_array_sample(*, id : Int64, matrix : Array(Array(Int32?))?, cube : Array(Array(Array(String?)))?, statuses : Array(Array(AuthorStatus?))?, uuids : Array(UUID?)?) : ArraySamplesRow
-      @db.query_one(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
-        ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
+          ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+        end
       end
     end
 
     def save_array_sample?(*, id : Int64, matrix : Array(Array(Int32?))?, cube : Array(Array(Array(String?)))?, statuses : Array(Array(AuthorStatus?))?, uuids : Array(UUID?)?) : ArraySamplesRow?
-      @db.query_one?(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
-        ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
+          ArraySamplesRow.new(__sqlc_rs.read(Int64), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Int32?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(Array(String?))), 3, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(AuthorStatus?)), 2), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(UUID?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __sqlc_rs.read(Bytes?), __sqlc_rs.read(JSON::Any?), __sqlc_rs.read(PG::Numeric?), __sqlc_rs.read(PG::Interval?), __sqlc_rs.read(Time?), __sqlc_rs.read(Bool?))
+        end
       end
     end
 
     LIST_NESTED_ARRAY_SAMPLES_SQL = "SELECT a.id, a.name, a.bio, a.active, s.id, s.matrix, s.cube, s.statuses, s.uuids, s.data, s.payload, s.amount, s.duration, s.moment, s.enabled\nFROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id"
 
     def list_nested_array_samples : Array(ListNestedArraySamplesRow)
-      @db.query_all(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
-        ListNestedArraySamplesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_array_samples_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
+          ListNestedArraySamplesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_array_samples_row(__sqlc_rs))
+        end
       end
     end
 
     def list_nested_array_samples(&) : Nil
-      @db.query_each(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
-        yield ListNestedArraySamplesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_array_samples_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
+          yield ListNestedArraySamplesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_array_samples_row(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     SAVE_COMMON_VALUE_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)\nON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,\n  zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,\n  binaries = EXCLUDED.binaries, durations = EXCLUDED.durations\nRETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations"
 
     def save_common_value(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow
-      @db.query_one(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
-        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
+          CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def save_common_value?(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow?
-      @db.query_one?(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
-        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
+          CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     GET_COMMON_VALUE_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1"
 
     def get_common_value(*, id : Int64) : CommonValuesRow
-      @db.query_one(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
-        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
+          CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def get_common_value?(*, id : Int64) : CommonValuesRow?
-      @db.query_one?(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
-        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
+          CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     LIST_COMMON_VALUES_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values ORDER BY id"
 
     def list_common_values : Array(CommonValuesRow)
-      @db.query_all(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
-        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
+          CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
       end
     end
 
     def list_common_values(&) : Nil
-      @db.query_each(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
-        yield CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
+          yield CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+        end
+        nil
       end
-      nil
     end
 
     COPY_COMMON_VALUES_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)"
 
     def copy_common_values(items : Enumerable(CopyCommonValuesParams)) : Int64
-      __crsql_context = @transaction || @db
-      __crsql_context.transaction do |__crsql_tx|
-        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"common_values\" (\"id\", \"clock\", \"zoned_clock\", \"clocks\", \"zoned_clocks\", \"documents\", \"binary_documents\", \"binaries\", \"durations\") FROM STDIN")
+      __crsql_execute(transactional: true) do |__crsql_executor|
+        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"common_values\" (\"id\", \"clock\", \"zoned_clock\", \"clocks\", \"zoned_clocks\", \"documents\", \"binary_documents\", \"binaries\", \"durations\") FROM STDIN")
         begin
           items.each do |__crsql_item|
             __crsql_line = String.build do |__crsql_io|
@@ -1616,35 +1857,178 @@ module Example::Store
         ensure
           __crsql_writer.close
         end
-      end || 0_i64
+      end
+    rescue DB::Rollback
+      0_i64
     end
 
     LIST_NESTED_COMMON_VALUES_SQL = "SELECT a.id, a.name, a.bio, a.active, c.id, c.clock, c.zoned_clock, c.clocks, c.zoned_clocks, c.documents, c.binary_documents, c.binaries, c.durations FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id"
 
     def list_nested_common_values : Array(ListNestedCommonValuesRow)
-      @db.query_all(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
-        ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
+          ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+        end
       end
     end
 
     def list_nested_common_values(&) : Nil
-      @db.query_each(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
-        yield ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
+          yield ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     EXTRA_SCALAR_TYPES_SQL = "SELECT $1::xml AS document, $2::oid AS object_id"
 
     def extra_scalar_types(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow
-      @db.query_one(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
-        ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
+          ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+        end
       end
     end
 
     def extra_scalar_types?(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow?
-      @db.query_one?(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
-        ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
+          ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+        end
+      end
+    end
+
+    READ_STATEMENT_TIMEOUT_SQL = "SELECT current_setting('statement_timeout')::text AS configured_timeout, pg_backend_pid()::integer AS backend_id"
+
+    def read_statement_timeout : ReadStatementTimeoutRow
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(READ_STATEMENT_TIMEOUT_SQL) do |__sqlc_rs|
+          ReadStatementTimeoutRow.new(__sqlc_rs.read(String), __sqlc_rs.read(Int32))
+        end
+      end
+    end
+
+    def read_statement_timeout? : ReadStatementTimeoutRow?
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(READ_STATEMENT_TIMEOUT_SQL) do |__sqlc_rs|
+          ReadStatementTimeoutRow.new(__sqlc_rs.read(String), __sqlc_rs.read(Int32))
+        end
+      end
+    end
+
+    WAIT_FOR_VALUE_SQL = "SELECT 1::integer AS value FROM pg_sleep($1::double precision)"
+
+    def wait_for_value(*, seconds : Float64) : WaitForValueRow
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(WAIT_FOR_VALUE_SQL, seconds) do |__sqlc_rs|
+          WaitForValueRow.new(__sqlc_rs.read(Int32))
+        end
+      end
+    end
+
+    def wait_for_value?(*, seconds : Float64) : WaitForValueRow?
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(WAIT_FOR_VALUE_SQL, seconds) do |__sqlc_rs|
+          WaitForValueRow.new(__sqlc_rs.read(Int32))
+        end
+      end
+    end
+
+    WAIT_FOR_VALUES_SQL = "SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i"
+
+    def wait_for_values(*, seconds : Float64) : Array(WaitForValuesRow)
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(WAIT_FOR_VALUES_SQL, seconds) do |__sqlc_rs|
+          WaitForValuesRow.new(__sqlc_rs.read(Int32))
+        end
+      end
+    end
+
+    def wait_for_values(*, seconds : Float64, &) : Nil
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(WAIT_FOR_VALUES_SQL, seconds) do |__sqlc_rs|
+          yield WaitForValuesRow.new(__sqlc_rs.read(Int32))
+        end
+        nil
+      end
+    end
+
+    RENAME_AUTHOR_AFTER_WAIT_SQL = "UPDATE authors SET name = $1 WHERE id = $2\n  AND (SELECT count(*) FROM pg_sleep($3::double precision)) = 1"
+
+    def rename_author_after_wait(*, name : String, id : Int64, seconds : Float64) : Int64
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(RENAME_AUTHOR_AFTER_WAIT_SQL, name, id, seconds).rows_affected
+      end
+    end
+
+    BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL = "INSERT INTO authors (name, bio)\nSELECT $1::text, $2::text FROM pg_sleep($3::double precision)\nRETURNING id, name, bio, active"
+
+    def batch_create_authors_after_wait(items : Enumerable(BatchCreateAuthorsAfterWaitParams)) : Array(AuthorsRow)
+      __crsql_results = [] of AuthorsRow
+      items.each do |__crsql_item|
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL, __crsql_item.name, __crsql_item.bio, __crsql_item.seconds) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
+        end
+        __crsql_results << __crsql_result
+      end
+      __crsql_results
+    end
+
+    def batch_create_authors_after_wait(items : Enumerable(BatchCreateAuthorsAfterWaitParams), &) : Nil
+      items.each do |__crsql_item|
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL, __crsql_item.name, __crsql_item.bio, __crsql_item.seconds) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
+        end
+        yield __crsql_result
+      end
+      nil
+    end
+
+    def batch_create_authors_after_wait?(items : Enumerable(BatchCreateAuthorsAfterWaitParams)) : Array(AuthorsRow?)
+      __crsql_results = [] of AuthorsRow?
+      items.each do |__crsql_item|
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL, __crsql_item.name, __crsql_item.bio, __crsql_item.seconds) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
+        end
+        __crsql_results << __crsql_result
+      end
+      __crsql_results
+    end
+
+    def batch_create_authors_after_wait?(items : Enumerable(BatchCreateAuthorsAfterWaitParams), &) : Nil
+      items.each do |__crsql_item|
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL, __crsql_item.name, __crsql_item.bio, __crsql_item.seconds) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
+        end
+        yield __crsql_result
+      end
+      nil
+    end
+
+    TIMEOUT_PARAMETER_NAMES_SQL = "SELECT $1::integer AS setting_value, $2::text AS value"
+
+    def timeout_parameter_names(*, statement_timeout : Int32, __crsql_executor : String) : TimeoutParameterNamesRow
+      __crsql_execute do |__crsql_executor_|
+        __crsql_executor_.query_one(TIMEOUT_PARAMETER_NAMES_SQL, statement_timeout, __crsql_executor) do |__sqlc_rs|
+          TimeoutParameterNamesRow.new(__sqlc_rs.read(Int32), __sqlc_rs.read(String))
+        end
+      end
+    end
+
+    def timeout_parameter_names?(*, statement_timeout : Int32, __crsql_executor : String) : TimeoutParameterNamesRow?
+      __crsql_execute do |__crsql_executor_|
+        __crsql_executor_.query_one?(TIMEOUT_PARAMETER_NAMES_SQL, statement_timeout, __crsql_executor) do |__sqlc_rs|
+          TimeoutParameterNamesRow.new(__sqlc_rs.read(Int32), __sqlc_rs.read(String))
+        end
       end
     end
   end

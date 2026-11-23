@@ -178,8 +178,18 @@ module Example::TypedStore
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
+    @statement_timeout_ms : Int32?
 
-    def initialize(source : DB::Database | DB::Connection | DB::Transaction)
+    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil)
+      @statement_timeout_ms = statement_timeout.try do |duration|
+        nanoseconds = duration.to_nanoseconds
+        raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+        milliseconds = (nanoseconds + 999_999) // 1_000_000
+        if milliseconds > Int32::MAX
+          raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
+        end
+        milliseconds.to_i32
+      end
       if source.is_a?(DB::Transaction)
         @db = source.connection
         @transaction = source
@@ -189,15 +199,58 @@ module Example::TypedStore
       end
     end
 
+    def statement_timeout : Time::Span?
+      @statement_timeout_ms.try(&.milliseconds)
+    end
+
+    def with_timeout(duration : Time::Span?) : Queries
+      Queries.new(@transaction || @db, statement_timeout: duration)
+    end
+
     def with_transaction(transaction : DB::Transaction) : Queries
-      Queries.new(transaction)
+      Queries.new(transaction, statement_timeout: statement_timeout)
     end
 
     def transaction(&)
       context = @transaction || @db
       context.transaction do |transaction|
-        yield Queries.new(transaction)
+        yield Queries.new(transaction, statement_timeout: statement_timeout)
       end
+    end
+
+    private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      timeout = @statement_timeout_ms
+      return yield @db unless timeout || transactional
+
+      context = @transaction || @db
+      result : Tuple(U)? = nil
+      context.transaction do |transaction|
+        connection = transaction.connection
+        previous = if timeout
+                     connection.query_one("SELECT pg_catalog.current_setting('statement_timeout')", as: String)
+                   end
+        if timeout
+          connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", "#{timeout}ms", as: String)
+        end
+        failed = false
+        begin
+          result = {yield connection}
+        rescue error
+          failed = true
+          raise error
+        ensure
+          # On failure the transaction/savepoint rollback restores SET LOCAL.
+          # Normal non-local block exits still need explicit restoration.
+          if previous && !failed
+            connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", previous, as: String)
+          end
+        end
+      end
+      if completed = result
+        return completed[0]
+      end
+      # crystal-db consumes this control signal; retain the query's behavior.
+      raise DB::Rollback.new
     end
 
     private def __crsql_from_db(value, converter)
@@ -417,79 +470,101 @@ module Example::TypedStore
     CREATE_TYPED_RECORD_SQL = "INSERT INTO typed_records (\n  external_id, parent_id, status, optional_status, statuses, audit_status, raw_status,\n  amount, optional_amount, payload, numbers, email\n)\nVALUES (\n  $1, $2, $3, $4,\n  $5, $6, $7, $8,\n  $9, $10, $11, $12\n)\nRETURNING id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email"
 
     def create_typed_record(*, external_id : ::Example::ExternalId, parent_id : ::Example::Identifier?, status : AuthorStatus, optional_status : AuthorStatus?, statuses : Array(AuthorStatus?)?, audit_status : AuditAuthorStatus, raw_status : String, amount : ::Example::DecimalValue, optional_amount : ::Example::DecimalValue?, payload : ::Example::Document?, numbers : ::Example::NumberList?, email : ::Example::Email?) : TypedRecordsRow
-      @db.query_one(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
     def create_typed_record?(*, external_id : ::Example::ExternalId, parent_id : ::Example::Identifier?, status : AuthorStatus, optional_status : AuthorStatus?, statuses : Array(AuthorStatus?)?, audit_status : AuditAuthorStatus, raw_status : String, amount : ::Example::DecimalValue, optional_amount : ::Example::DecimalValue?, payload : ::Example::Document?, numbers : ::Example::NumberList?, email : ::Example::Email?) : TypedRecordsRow?
-      @db.query_one?(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(CREATE_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(external_id), __crsql_to_db(parent_id, ::Example::IdentifierConverter), status.to_db, optional_status.try(&.to_db), __crsql_enum_values(statuses), audit_status.to_db, raw_status, ::Example::DecimalConverter.to_db(amount), __crsql_to_db(optional_amount, ::Example::DecimalConverter), __crsql_to_db(payload, ::Example::DocumentConverter), __crsql_to_db(numbers, ::Example::NumberListConverter), __crsql_to_db(email, ::Example::EmailConverter)) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
     GET_TYPED_RECORD_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records WHERE id = $1"
 
     def get_typed_record(*, id : ::Example::RecordId) : TypedRecordsRow
-      @db.query_one(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
     def get_typed_record?(*, id : ::Example::RecordId) : TypedRecordsRow?
-      @db.query_one?(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_TYPED_RECORD_SQL, ::Example::RecordIdConverter.to_db(id)) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
     LOOKUP_TYPED_RECORD_SQL = "SELECT external_id AS aliased_id FROM typed_records WHERE external_id = $1"
 
     def lookup_typed_record(*, lookup : ::Example::ExternalId) : LookupTypedRecordRow
-      @db.query_one(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
-        LookupTypedRecordRow.new(::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
+          LookupTypedRecordRow.new(::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)))
+        end
       end
     end
 
     def lookup_typed_record?(*, lookup : ::Example::ExternalId) : LookupTypedRecordRow?
-      @db.query_one?(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
-        LookupTypedRecordRow.new(::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(LOOKUP_TYPED_RECORD_SQL, ::Example::ExternalIdConverter.to_db(lookup)) do |__sqlc_rs|
+          LookupTypedRecordRow.new(::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)))
+        end
       end
     end
 
     LIST_TYPED_RECORDS_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records ORDER BY id"
 
     def list_typed_records : Array(TypedRecordsRow)
-      @db.query_all(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
     def list_typed_records(&) : Nil
-      @db.query_each(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
-        yield TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_TYPED_RECORDS_SQL) do |__sqlc_rs|
+          yield TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
+        nil
       end
-      nil
     end
 
     SET_STATUS_SQL = "UPDATE typed_records SET status = $1, optional_status = $2\nWHERE id = $3"
 
     def set_status(*, status : AuthorStatus, optional_status : AuthorStatus?, id : ::Example::RecordId) : Int64
-      @db.exec(SET_STATUS_SQL, status.to_db, optional_status.try(&.to_db), ::Example::RecordIdConverter.to_db(id)).rows_affected
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.exec(SET_STATUS_SQL, status.to_db, optional_status.try(&.to_db), ::Example::RecordIdConverter.to_db(id)).rows_affected
+      end
     end
 
     LIST_NESTED_TYPED_RECORDS_SQL = "SELECT a.id, a.name, a.bio, a.active, t.id, t.external_id, t.parent_id, t.status, t.optional_status, t.statuses, t.audit_status, t.raw_status, t.amount, t.optional_amount, t.payload, t.numbers, t.email, count(t.id) OVER () AS total\nFROM authors a LEFT JOIN typed_records t ON t.external_id = a.id\nORDER BY a.id"
 
     def list_nested_typed_records : Array(ListNestedTypedRecordsRow)
-      @db.query_all(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
-        ListNestedTypedRecordsRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_typed_records_row(__sqlc_rs), ::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
+          ListNestedTypedRecordsRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_typed_records_row(__sqlc_rs), ::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)))
+        end
       end
     end
 
     def list_nested_typed_records(&) : Nil
-      @db.query_each(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
-        yield ListNestedTypedRecordsRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_typed_records_row(__sqlc_rs), ::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NESTED_TYPED_RECORDS_SQL) do |__sqlc_rs|
+          yield ListNestedTypedRecordsRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_typed_records_row(__sqlc_rs), ::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)))
+        end
+        nil
       end
-      nil
     end
 
     FIND_TYPED_BY_LIST_SQL = "SELECT id, external_id, parent_id, status, optional_status, statuses, audit_status, raw_status, amount, optional_amount, payload, numbers, email FROM typed_records WHERE external_id IN ($1) AND status IN ($2) ORDER BY id"
@@ -518,8 +593,10 @@ module Example::TypedStore
         end
         __crsql_dynamic_io << ") ORDER BY id"
       end
-      @db.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
       end
     end
 
@@ -547,18 +624,19 @@ module Example::TypedStore
         end
         __crsql_dynamic_io << ") ORDER BY id"
       end
-      @db.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        yield TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          yield TypedRecordsRow.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), ::Example::ExternalIdConverter.from_db(__sqlc_rs.read(Int64)), __crsql_from_db(__sqlc_rs.read(Int64?), ::Example::IdentifierConverter), AuthorStatus.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), AuthorStatus), __crsql_enum_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(AuthorStatus?), 1), AuditAuthorStatus.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(String), ::Example::DecimalConverter.from_db(__sqlc_rs.read(PG::Numeric)), __crsql_from_db(__sqlc_rs.read(PG::Numeric?), ::Example::DecimalConverter), __crsql_from_db(__sqlc_rs.read(JSON::Any?), ::Example::DocumentConverter), __crsql_from_db(__crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Int32?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), ::Example::NumberListConverter), __crsql_from_db(__sqlc_rs.read(String?), ::Example::EmailConverter))
+        end
+        nil
       end
-      nil
     end
 
     COPY_TYPED_RECORDS_SQL = "INSERT INTO typed_records (\n  external_id, parent_id, status, optional_status, statuses, audit_status, raw_status,\n  amount, optional_amount, payload, numbers, email\n) VALUES (\n  $1, $2, $3, $4,\n  $5, $6, $7, $8,\n  $9, $10, $11, $12\n)"
 
     def copy_typed_records(items : Enumerable(CopyTypedRecordsParams)) : Int64
-      __crsql_context = @transaction || @db
-      __crsql_context.transaction do |__crsql_tx|
-        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"typed_records\" (\"external_id\", \"parent_id\", \"status\", \"optional_status\", \"statuses\", \"audit_status\", \"raw_status\", \"amount\", \"optional_amount\", \"payload\", \"numbers\", \"email\") FROM STDIN")
+      __crsql_execute(transactional: true) do |__crsql_executor|
+        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"typed_records\" (\"external_id\", \"parent_id\", \"status\", \"optional_status\", \"statuses\", \"audit_status\", \"raw_status\", \"amount\", \"optional_amount\", \"payload\", \"numbers\", \"email\") FROM STDIN")
         begin
           items.each do |__crsql_item|
             __crsql_line = String.build do |__crsql_io|
@@ -593,7 +671,9 @@ module Example::TypedStore
         ensure
           __crsql_writer.close
         end
-      end || 0_i64
+      end
+    rescue DB::Rollback
+      0_i64
     end
   end
 end
