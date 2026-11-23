@@ -133,8 +133,18 @@ module Example::NamedStore
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
+    @statement_timeout_ms : Int32?
 
-    def initialize(source : DB::Database | DB::Connection | DB::Transaction)
+    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil)
+      @statement_timeout_ms = statement_timeout.try do |duration|
+        nanoseconds = duration.to_nanoseconds
+        raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+        milliseconds = (nanoseconds + 999_999) // 1_000_000
+        if milliseconds > Int32::MAX
+          raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
+        end
+        milliseconds.to_i32
+      end
       if source.is_a?(DB::Transaction)
         @db = source.connection
         @transaction = source
@@ -144,15 +154,58 @@ module Example::NamedStore
       end
     end
 
+    def statement_timeout : Time::Span?
+      @statement_timeout_ms.try(&.milliseconds)
+    end
+
+    def with_timeout(duration : Time::Span?) : Queries
+      Queries.new(@transaction || @db, statement_timeout: duration)
+    end
+
     def with_transaction(transaction : DB::Transaction) : Queries
-      Queries.new(transaction)
+      Queries.new(transaction, statement_timeout: statement_timeout)
     end
 
     def transaction(&)
       context = @transaction || @db
       context.transaction do |transaction|
-        yield Queries.new(transaction)
+        yield Queries.new(transaction, statement_timeout: statement_timeout)
       end
+    end
+
+    private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      timeout = @statement_timeout_ms
+      return yield @db unless timeout || transactional
+
+      context = @transaction || @db
+      result : Tuple(U)? = nil
+      context.transaction do |transaction|
+        connection = transaction.connection
+        previous = if timeout
+                     connection.query_one("SELECT pg_catalog.current_setting('statement_timeout')", as: String)
+                   end
+        if timeout
+          connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", "#{timeout}ms", as: String)
+        end
+        failed = false
+        begin
+          result = {yield connection}
+        rescue error
+          failed = true
+          raise error
+        ensure
+          # On failure the transaction/savepoint rollback restores SET LOCAL.
+          # Normal non-local block exits still need explicit restoration.
+          if previous && !failed
+            connection.query_one("SELECT pg_catalog.set_config('statement_timeout', $1, true)", previous, as: String)
+          end
+        end
+      end
+      if completed = result
+        return completed[0]
+      end
+      # crystal-db consumes this control signal; retain the query's behavior.
+      raise DB::Rollback.new
     end
 
     private def __crsql_from_db(value, converter)
@@ -253,57 +306,73 @@ module Example::NamedStore
     CREATE_NAMED_AUTHOR_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active"
 
     def create_named_author(*, display_name : String, bio : String?) : Writer
-      @db.query_one(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
-        Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
+          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     def create_named_author?(*, display_name : String, bio : String?) : Writer?
-      @db.query_one?(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
-        Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(CREATE_NAMED_AUTHOR_SQL, display_name, bio) do |__sqlc_rs|
+          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     GET_NAMED_AUTHOR_SQL = "SELECT id, name, bio, active FROM authors WHERE id = $1"
 
     def get_named_author(*, author_id : ::Example::RecordId) : Writer
-      @db.query_one(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
-        Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
+          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     def get_named_author?(*, author_id : ::Example::RecordId) : Writer?
-      @db.query_one?(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
-        Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(GET_NAMED_AUTHOR_SQL, ::Example::RecordIdConverter.to_db(author_id)) do |__sqlc_rs|
+          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        end
       end
     end
 
     LIST_NAMED_AUTHOR_BOOKS_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title FROM authors a LEFT JOIN books b ON b.author_id = a.id ORDER BY a.id, b.id"
 
     def list_named_author_books : Array(ListNamedAuthorBooksRow)
-      @db.query_all(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        ListNamedAuthorBooksRow.new(__crsql_read_writer(__sqlc_rs), __crsql_read_book(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          ListNamedAuthorBooksRow.new(__crsql_read_writer(__sqlc_rs), __crsql_read_book(__sqlc_rs))
+        end
       end
     end
 
     def list_named_author_books(&) : Nil
-      @db.query_each(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
-        yield ListNamedAuthorBooksRow.new(__crsql_read_writer(__sqlc_rs), __crsql_read_book(__sqlc_rs))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(LIST_NAMED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
+          yield ListNamedAuthorBooksRow.new(__crsql_read_writer(__sqlc_rs), __crsql_read_book(__sqlc_rs))
+        end
+        nil
       end
-      nil
     end
 
     CREATE_NAMED_BOOK_SQL = "INSERT INTO books (author_id, title) VALUES ($1, $2) RETURNING id, author_id, title"
 
     def create_named_book(*, author_id : ::Example::RecordId, title : String) : Book
-      @db.query_one(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
-        Book.new(::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)), ::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
+          Book.new(::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)), ::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+        end
       end
     end
 
     def create_named_book?(*, author_id : ::Example::RecordId, title : String) : Book?
-      @db.query_one?(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
-        Book.new(::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)), ::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(CREATE_NAMED_BOOK_SQL, ::Example::RecordIdConverter.to_db(author_id), title) do |__sqlc_rs|
+          Book.new(::Example::IdentifierConverter.from_db(__sqlc_rs.read(Int64)), ::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+        end
       end
     end
 
@@ -312,8 +381,10 @@ module Example::NamedStore
     def batch_named_authors(items : Enumerable(WriterInput)) : Array(Writer)
       __crsql_results = [] of Writer
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
-          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
+            Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -322,8 +393,10 @@ module Example::NamedStore
 
     def batch_named_authors(items : Enumerable(WriterInput), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
-          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
+            Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         yield __crsql_result
       end
@@ -333,8 +406,10 @@ module Example::NamedStore
     def batch_named_authors?(items : Enumerable(WriterInput)) : Array(Writer?)
       __crsql_results = [] of Writer?
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
-          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
+            Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         __crsql_results << __crsql_result
       end
@@ -343,8 +418,10 @@ module Example::NamedStore
 
     def batch_named_authors?(items : Enumerable(WriterInput), &) : Nil
       items.each do |__crsql_item|
-        __crsql_result = @db.query_one?(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
-          Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+        __crsql_result = __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(BATCH_NAMED_AUTHORS_SQL, __crsql_item.display_name, __crsql_item.bio) do |__sqlc_rs|
+            Writer.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String), __sqlc_rs.read(String?), __sqlc_rs.read(Bool))
+          end
         end
         yield __crsql_result
       end
@@ -354,9 +431,8 @@ module Example::NamedStore
     COPY_NAMED_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2)"
 
     def copy_named_authors(items : Enumerable(CopyNamedAuthorsParams)) : Int64
-      __crsql_context = @transaction || @db
-      __crsql_context.transaction do |__crsql_tx|
-        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
+      __crsql_execute(transactional: true) do |__crsql_executor|
+        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
         begin
           items.each do |__crsql_item|
             __crsql_line = String.build do |__crsql_io|
@@ -371,7 +447,9 @@ module Example::NamedStore
         ensure
           __crsql_writer.close
         end
-      end || 0_i64
+      end
+    rescue DB::Rollback
+      0_i64
     end
 
     NAMED_AUTHORS_BY_LIST_SQL = "SELECT id AS author_key, name AS label FROM authors WHERE id IN ($1) ORDER BY id"
@@ -391,8 +469,10 @@ module Example::NamedStore
         end
         __crsql_dynamic_io << ") ORDER BY id"
       end
-      @db.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        WriterSummary.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          WriterSummary.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+        end
       end
     end
 
@@ -411,23 +491,29 @@ module Example::NamedStore
         end
         __crsql_dynamic_io << ") ORDER BY id"
       end
-      @db.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
-        yield WriterSummary.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+          yield WriterSummary.new(::Example::RecordIdConverter.from_db(__sqlc_rs.read(Int64)), __sqlc_rs.read(String))
+        end
+        nil
       end
-      nil
     end
 
     LOOKUP_NAMED_STATUS_SQL = "SELECT status FROM typed_records WHERE id = $1"
 
     def lookup_named_status(*, id : ::Example::Identifier) : LookupNamedStatusRow
-      @db.query_one(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|
-        LookupNamedStatusRow.new(PublicationStatus.from_db(__sqlc_rs.read(String)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|
+          LookupNamedStatusRow.new(PublicationStatus.from_db(__sqlc_rs.read(String)))
+        end
       end
     end
 
     def lookup_named_status?(*, id : ::Example::Identifier) : LookupNamedStatusRow?
-      @db.query_one?(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|
-        LookupNamedStatusRow.new(PublicationStatus.from_db(__sqlc_rs.read(String)))
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_one?(LOOKUP_NAMED_STATUS_SQL, ::Example::IdentifierConverter.to_db(id)) do |__sqlc_rs|
+          LookupNamedStatusRow.new(PublicationStatus.from_db(__sqlc_rs.read(String)))
+        end
       end
     end
   end
