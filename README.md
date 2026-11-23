@@ -175,6 +175,24 @@ author = queries.with_timeout(2.seconds).get_author(id: 1_i64)
 
 该功能不修改驱动，不提供主动取消或整个请求的截止时间。错误、批量操作和精度规则见 [服务器端单次超时](docs/timeouts.md)。
 
+## 按查询名观测耗时和错误
+
+```crystal
+observer = App::Store::QueryObserver.new do |event|
+  Log.info &.emit("Query completed",
+    query_name: event.query_name,
+    duration_ms: event.duration.total_milliseconds,
+    error_type: event.error.try(&.class.name))
+end
+
+queries = App::Store::Queries.new(db, observer: observer)
+queries.get_author?(id: 1_i64)
+```
+
+默认关闭，也可通过 `queries.with_observer(observer)` 开启，或用 `with_observer(nil)` 为派生对象关闭。事务和超时派生对象继承回调，模块级 `open` 也接受 `observer:`。
+
+事件只提供原始查询名、应用侧耗时和异常，不携带参数值或结果。每次方法调用通知一次，批量方法按整批通知；逐行读取包含业务块时间，观测回调自身不计时。回调异常隔离，原查询结果和异常继续交给调用方处理。完整计时和错误规则见 [查询观测回调](docs/observability.md)。
+
 ## 配置与兼容
 
 `init` 创建的配置采用标准 sqlc 格式，可以直接修改结构来源、查询目录、输出目录和模块名。插件设置为：
@@ -303,6 +321,8 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 超时测试验证保存点恢复、原会话配置保留、流式读取提前退出、每批次项目独立计时、导入回滚，以及单连接池的连接复用。
 
 `make check` 还会执行 `crsql check`，检查生成示例是否过期。新增测试覆盖检查过程不修改文件、多输出和其他生成器隔离，以及普通参数记录的数量检查、转换器、重命名、逐行读取和事务行为。
+
+观测测试覆盖原异常保留、批量和导入粒度、流式提前退出、连接池等待、回调错误隔离，以及回调在结果释放后执行。可运行 `crystal run examples/postgresql/observe.cr` 查看日志示例，需要设置专用数据库连接。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 
