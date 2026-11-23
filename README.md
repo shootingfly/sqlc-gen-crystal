@@ -157,7 +157,36 @@ plugins:
 
 这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
-插件选项目前只有 `module`，未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+插件选项包括 `module`、`emit_table_models`、`requires` 和 `overrides`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+
+## 数据库枚举与类型覆盖
+
+PostgreSQL 枚举会自动生成 Crystal 枚举，保留数据库的原始标签，支持可空值和一维枚举数组。例如 `author_status` 生成 `AuthorStatus`，可直接作为查询参数传入：
+
+```crystal
+status = App::Store::AuthorStatus::Draft
+status.to_db # => "draft"
+```
+
+可在 `codegen.options` 中覆盖数据库类型或具体列的生成类型，并提供读写转换器：
+
+```yaml
+options:
+  module: MyApp::Store
+  requires:
+    - ../types
+  overrides:
+    - db_type: pg_catalog.numeric
+      crystal_type: ::MyApp::Amount
+      converter: ::MyApp::AmountConverter
+    - column: users.id
+      crystal_type: ::MyApp::UserId
+      converter: ::MyApp::UserIdConverter
+```
+
+列级覆盖优先于类型级覆盖，空值由生成代码统一处理。转换器实现 `from_db` 和 `to_db`，分别负责读取和写入。未知数据库类型还需指定驱动实际读取的 `db_read_type`。
+
+配置字段、数组规则、转换器完整示例及限制见 [数据库枚举与类型覆盖](docs/types.md)。
 
 ## 类型与边界
 
@@ -165,7 +194,7 @@ plugins:
 
 可空列使用 `T?`；一维数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
 
-当前不支持其他数据库、自定义类型与枚举、类型覆盖、`sqlc.embed` 嵌套结果、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
+数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前不支持其他数据库、`sqlc.embed` 嵌套结果、`sqlc.slice` 动态参数、多维数组或批量操作。不支持的类型和语法会明确报错。生成器不管理全局连接、自动关联加载或对象状态。
 
 ## 开发与验证
 
@@ -180,13 +209,13 @@ make check
 
 `make test` 包含单元测试及真实命令行的初始化、生成、格式化和错误处理测试；需要可用的 sqlc 和 Crystal 命令。
 
-数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values` 和 `document_values` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
+数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values` 和 `typed_records` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
 
 ```sh
 DATABASE_URL=postgres://localhost/crsql_test make integration
 ```
 
-数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点。生成示例纳入版本控制，持续集成重新生成并检查差异。
+数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点，也覆盖枚举标签、枚举数组、类型覆盖和读写转换器。生成示例纳入版本控制，持续集成重新生成并检查差异。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 
@@ -194,5 +223,5 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 
 可在生成器配置的 `options` 中设置 `emit_table_models: true`。默认仍按查询生成记录。
 启用后，同一张表的完整结果使用稳定的表名类型，例如 `UsersRow`，列表、单行、插入和更新查询共享该类型。
-生成器核对字段来源、顺序、名称、原生类型及可空性；部分投影、表达式和外连接导致可空性变化时保留查询专属类型。
+生成器核对字段来源、顺序、名称、读取类型、转换器及可空性；部分投影、表达式和外连接导致可空性变化时保留查询专属类型。
 非默认模式的表使用模式名前缀，类型名称冲突会明确报错。方法参数和单行结果的数量检查保持原有行为。

@@ -35,3 +35,38 @@ CREATE TABLE document_values (
 
 COMMENT ON TABLE document_values IS '文档样本表';
 COMMENT ON COLUMN document_values.payload IS '文档内容';
+
+CREATE TYPE author_status AS ENUM ('draft', 'in-progress', 'in progress', 'NULL', '中文', '', 'nil', 'string', 'argument_error', 'is_a');
+CREATE SCHEMA audit;
+CREATE TYPE audit.author_status AS ENUM ('disabled', 'enabled');
+CREATE DOMAIN email_address AS text;
+
+CREATE TABLE typed_records (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  external_id bigint NOT NULL,
+  parent_id bigint,
+  status author_status NOT NULL,
+  optional_status author_status,
+  statuses author_status[],
+  audit_status audit.author_status NOT NULL,
+  raw_status author_status NOT NULL,
+  amount numeric NOT NULL,
+  optional_amount numeric,
+  payload jsonb,
+  numbers integer[],
+  email email_address
+);
+
+COMMENT ON TABLE typed_records IS '类型样本表';
+COMMENT ON COLUMN typed_records.external_id IS '外部编号';
+COMMENT ON COLUMN typed_records.parent_id IS '父级编号';
+COMMENT ON COLUMN typed_records.status IS '记录状态';
+COMMENT ON COLUMN typed_records.optional_status IS '备用状态';
+COMMENT ON COLUMN typed_records.statuses IS '状态列表';
+COMMENT ON COLUMN typed_records.audit_status IS '审核状态';
+COMMENT ON COLUMN typed_records.raw_status IS '原始状态';
+COMMENT ON COLUMN typed_records.amount IS '金额';
+COMMENT ON COLUMN typed_records.optional_amount IS '备用金额';
+COMMENT ON COLUMN typed_records.payload IS '文档内容';
+COMMENT ON COLUMN typed_records.numbers IS '数字列表';
+COMMENT ON COLUMN typed_records.email IS '邮箱地址';

@@ -1,0 +1,96 @@
+require "../spec_helper"
+
+private def override_mapper(rules, catalog = nil)
+  options = CrSQL::Protocol::Options.from_json(%({"overrides":#{rules}}))
+  CrSQL::TypeMapper.new(options, catalog)
+end
+
+private def override_column(type = "int8", *, nullable = false, array = false, name = "id", original_name = "", table = "users")
+  CrSQL::Protocol::Column.from_json({name: name, original_name: original_name, type: {name: type}, not_null: !nullable,
+                                     is_array: array, table: {schema: "public", name: table}}.to_json)
+end
+
+describe "type overrides" do
+  it "prefers physical-column overrides over type overrides even through aliases" do
+    mapper = override_mapper(<<-JSON)
+      [{"db_type":"bigint","crystal_type":"Domain::Id","converter":"Domain::IdConverter"},
+       {"column":"public.users.id","crystal_type":"Domain::UserId","converter":"Domain::UserIdConverter"}]
+      JSON
+    field = override_column(name: "alias", original_name: "id")
+    mapper.map(field).should eq("Domain::UserId")
+    mapper.read(field, "rs").should eq("Domain::UserIdConverter.from_db(rs.read(Int64))")
+    mapper.bind(field, "value").should eq("Domain::UserIdConverter.to_db(value)")
+    mapper.map(override_column(table: "books")).should eq("Domain::Id")
+  end
+
+  it "matches qualified aliases, separates nullability and applies SQL nullability automatically" do
+    mapper = override_mapper(<<-JSON)
+      [{"db_type":"bigint","nullable":false,"crystal_type":"Domain::Id","converter":"Domain::IdConverter"},
+       {"db_type":"pg_catalog.int8","nullable":true,"crystal_type":"Domain::OptionalId","converter":"Domain::OptionalIdConverter"}]
+      JSON
+    mapper.map(override_column("pg_catalog.int8")).should eq("Domain::Id")
+    field = override_column(nullable: true)
+    mapper.map(field).should eq("Domain::OptionalId?")
+    mapper.read(field, "rs").should contain("rs.read(Int64?)")
+  end
+
+  it "treats array overrides as whole values and leaves scalar rules separate" do
+    mapper = override_mapper(<<-JSON)
+      [{"db_type":"int4","array":true,"crystal_type":"Domain::Numbers","converter":"Domain::NumbersConverter"}]
+      JSON
+    field = override_column("int4", array: true, nullable: true)
+    mapper.map(field).should eq("Domain::Numbers?")
+    mapper.read(field, "rs").should eq("__crsql_from_db(rs.read(Array(Int32?)?), Domain::NumbersConverter)")
+    mapper.map(override_column("int4")).should eq("Int32")
+  end
+
+  it "supports unknown database types with an explicit driver read type" do
+    mapper = override_mapper(<<-JSON)
+      [{"db_type":"public.email","crystal_type":"Domain::Email","db_read_type":"String","converter":"Domain::EmailConverter"}]
+      JSON
+    field = override_column("public.email", nullable: true)
+    mapper.map(field).should eq("Domain::Email?")
+    mapper.read(field, "rs").should eq("__crsql_from_db(rs.read(String?), Domain::EmailConverter)")
+  end
+
+  it "requires conversion rather than silently changing a driver read type" do
+    mapper = override_mapper(%([{"db_type":"int8","crystal_type":"String"}]))
+    expect_raises(CrSQL::Error, /needs a converter/) { mapper.map(override_column) }
+    mapper = override_mapper(%([{"db_type":"int8","crystal_type":"Int64"}]))
+    mapper.map(override_column).should eq("Int64")
+  end
+
+  it "rejects ambiguous selectors including qualified and unqualified equivalents" do
+    rules = %([{"db_type":"bigint","crystal_type":"Int64"},{"db_type":"pg_catalog.int8","nullable":true,"crystal_type":"Int64"}])
+    expect_raises(CrSQL::Error, /Ambiguous overrides/) { override_mapper(rules) }
+    rules = %([{"column":"users.id","crystal_type":"Int64"},{"column":"public.users.id","crystal_type":"Int64"}])
+    expect_raises(CrSQL::Error, /Ambiguous overrides/) { override_mapper(rules) }
+  end
+
+  it "rejects malformed configuration instead of emitting executable expressions" do
+    [
+      %([{"crystal_type":"String"}]),
+      %([{"db_type":"text","column":"users.id","crystal_type":"String"}]),
+      %([{"column":"id","crystal_type":"String"}]),
+      %([{"db_type":"text","crystal_type":"String;exit"}]),
+      "[{\"db_type\":\"text\",\"crystal_type\":\"Array(\"}]",
+      %([{"db_type":"text","crystal_type":"String?"}]),
+      %([{"db_type":"text","crystal_type":"String? "}]),
+      %([{"db_type":"text","crystal_type":"String","converter":"Codec.new"}]),
+    ].each do |rules|
+      expect_raises(CrSQL::Error) { override_mapper(rules) }
+    end
+  end
+
+  it "handles a qualified type name even when the protocol also supplies its schema" do
+    catalog = CrSQL::Protocol::Catalog.from_json(%({"schemas":[{"name":"audit","enums":[{"name":"status","vals":["ok"]}]}]}))
+    mapper = override_mapper("[]", catalog)
+    field = CrSQL::Protocol::Column.from_json(%({"type":{"schema":"audit","name":"audit.status"},"not_null":true}))
+    mapper.map(field).should eq("AuditStatus")
+  end
+
+  it "allows namespaced generic types but delegates actual type checking to Crystal" do
+    mapper = override_mapper(%([{"db_type":"text","crystal_type":"::Domain::Box(String?)","converter":"::Domain::BoxConverter"}]))
+    mapper.map(override_column("text")).should eq("::Domain::Box(String?)")
+  end
+end
