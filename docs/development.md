@@ -1,0 +1,89 @@
+# 查询检查、参数记录与生成文档
+
+## 检查查询和生成结果
+
+```sh
+crsql check
+crsql check --file config/sqlc.yaml
+```
+
+`check` 检查配置中使用 crsql 的条目：先调用 sqlc 做语法和类型分析，再在临时目录生成代码、用 Crystal 格式化，并逐个比较已有的 `queries.cr`。内容一致时退出码为零，缺失或过期时退出码为一，并提示运行 `crsql generate`。sqlc 或格式化失败时保留相应退出码。
+
+检查不会写入项目的生成目录，也不会格式化或修改已有文件。临时文件在正常返回或异常展开时清理。支持多个输出、结构和查询的列表或通配路径，以及 `sqlc.yaml`、`sqlc.yml`、`sqlc.json`；相对路径以原配置文件所在目录为基准。多个 crsql 条目指向同一个生成文件时明确报错，避免覆盖或比较歧义。
+
+其他语言的生成条目会从临时配置中移除，不运行它们的插件。检查所需工具与 `generate` 相同：本机 sqlc、Crystal 和 crsql。应用运行时仍只需要生成代码及驱动。
+
+例如在持续集成中运行：
+
+```sh
+shards install --frozen
+crsql check
+crystal spec
+```
+
+`check` 不是应用编译检查，不执行应用测试或数据库迁移；应用编译和真实数据库测试仍由项目自己的构建与测试流程负责。查询分析沿用 sqlc 配置；规则检查继续使用 `sqlc vet`，本命令不会自动运行 `vet` 或 `verify`。
+
+## 普通查询的参数记录
+
+在对应的 `codegen.options` 中开启：
+
+```yaml
+options:
+  module: App::Store
+  emit_params_struct: true
+```
+
+默认关闭。开启后，有参数的普通查询会生成 `<查询名>Params` 记录以及接受该记录的重载。例如：
+
+```sql
+-- name: CreateAuthor :one
+INSERT INTO authors (name, bio)
+VALUES (sqlc.arg(name), sqlc.narg(bio))
+RETURNING id, name, bio;
+```
+
+```crystal
+input = App::Store::CreateAuthorParams.new(name: "Ada", bio: nil)
+author = queries.create_author(input)
+optional_author = queries.create_author?(input)
+
+# 关键字调用继续可用。
+queries.create_author(name: "Ada", bio: nil)
+```
+
+字段顺序按参数位置排列；构造器支持位置参数和具名参数。所有字段都必须提供，可空字段显式传入 `nil`。字段和记录类型遵循 `rename`，字段类型与关键字参数一致，支持枚举、数组、动态列表和自定义类型覆盖。转换器仍在执行查询时调用，不在构造记录时调用。
+
+支持 `:one` 的严格与可空方法、`:many` 的数组与块形式，以及 `:exec`、`:execrows`、`:execresult`。无参数查询不生成空参数记录。批量查询和导入原有的参数记录始终生成，不受此选项影响。
+
+```crystal
+input = App::Store::FindAuthorsByIdsParams.new([1_i64, 2_i64, nil])
+authors = queries.find_authors_by_ids(input)
+queries.find_authors_by_ids(input) do |author|
+  puts author.name
+end
+```
+
+参数记录重载委托给原关键字方法，因此共享单行数量检查、类型转换、事务连接和超时处理。逐行读取的提前退出、非局部返回与异常仍然释放结果。生成记录与已有结果、表记录或枚举重名时会在生成阶段报错。
+
+## 查询说明与来源
+
+sqlc 传入的查询说明会自动放到每个生成方法的文档注释中，包括参数记录重载、可空方法、逐行读取、批量和导入方法。提供了来源文件名时，也会生成 `Source` 注释。例如：
+
+```sql
+-- name: GetAuthor :one
+-- 按编号获取作者。
+SELECT id, name, bio FROM authors WHERE id = sqlc.arg(id);
+```
+
+对应生成方法上会保留查询说明和 `# Source: "query.sql"`。来源使用 sqlc 提供的文件名；当前上游通常只提供文件基本名，没有查询行号。这里不会伪造完整路径或行号。
+
+如需同时展示查询语句，可开启：
+
+```yaml
+options:
+  emit_sql_as_comment: true
+```
+
+该选项默认关闭，开启后在方法上方添加语句代码块。展示的是 sqlc 传入的语句，命名参数和宏可能已经被改写为位置占位符，并非原文件的逐字副本。查询说明不依赖此选项；查询文本常量也继续生成。
+
+这些是供开发者阅读的注释，不参与运行时查询执行。这里只透传查询说明，不自动将全部数据库表和列注释复制为记录文档。

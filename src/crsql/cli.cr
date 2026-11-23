@@ -10,6 +10,7 @@ module CrSQL
       Commands:
         init      Create sqlc.yaml, db/schema.sql and db/queries.sql
         generate  Generate and format Crystal queries using sqlc
+        check     Check queries and generated files without changing the project
 
       Options:
         -h, --help     Show help
@@ -46,11 +47,12 @@ module CrSQL
         else
           Project.new(@directory, @output, @error, @executable).init(module_name)
         end
-      when "generate"
+      when "generate", "check"
+        command = args.first
         config : String? = nil
         help = false
         parser = OptionParser.new do |options|
-          options.banner = "Usage: crsql generate [-f sqlc.yaml]"
+          options.banner = "Usage: crsql #{command} [-f sqlc.yaml]"
           options.on("-f FILE", "--file FILE", "Path to sqlc configuration") { |value| config = value }
           options.on("-h", "--help", "Show help") { help = true }
           options.unknown_args { |before, after| reject_arguments(before + after) }
@@ -59,7 +61,8 @@ module CrSQL
         if help
           @output.puts parser
         else
-          return Project.new(@directory, @output, @error, @executable).generate(config)
+          project = Project.new(@directory, @output, @error, @executable)
+          return command == "check" ? project.check(config) : project.generate(config)
         end
       else
         raise Error.new("Unknown command #{args.first.inspect}. Run crsql --help")

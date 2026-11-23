@@ -76,6 +76,8 @@ crsql init                           # 默认 App::Store
 crsql init --module MyApp::Database   # 指定模块名
 crsql generate                       # 生成并格式化
 crsql generate -f config/sqlc.yaml    # 指定配置文件
+crsql check                          # 检查查询和生成文件，不修改项目文件
+crsql check -f config/sqlc.yaml       # 检查指定配置
 crsql --help
 crsql --version
 ```
@@ -85,6 +87,8 @@ crsql --version
 `generate` 调用本机 sqlc，并仅格式化配置中 crsql 输出的 `queries.cr`，不格式化同目录的手写文件。配置内路径相对于配置文件所在目录解析。sqlc 或格式化失败时，命令返回相应退出码。缺少工具时会给出提示。
 
 从本地路径运行 `bin/crsql generate` 也可以：命令会把自身目录加入子进程的命令搜索路径，让 sqlc 找到插件。直接运行 `sqlc generate` 时仍需确保配置中的插件命令可被找到。
+
+`check` 在临时目录生成并格式化代码，与配置中各个 crsql 输出逐一比较；生成文件缺失或过期时返回非零退出码。它不改动已有文件，也不运行其他语言的生成器，适合提交前和持续集成检查。详细边界见 [检查与生成文档](docs/development.md)。
 
 ## 编写查询
 
@@ -117,6 +121,17 @@ RETURNING id, name, bio;
 | `:copyfrom` | 使用 PostgreSQL `COPY FROM STDIN` 导入，返回服务器实际插入行数 |
 
 查询名称不能与生成器的 `transaction`、`with_transaction` 等方法冲突，冲突时会在生成阶段报错。
+
+在 `codegen.options` 开启 `emit_params_struct: true` 后，有参数的普通查询还支持参数记录：
+
+```crystal
+input = App::Store::CreateAuthorParams.new(name: "Ada", bio: nil)
+author = queries.create_author(input)
+```
+
+原关键字调用继续可用；严格和可空单行方法、逐行读取、事务和超时行为一致。该选项默认关闭，批量与导入原有参数记录不受影响。
+
+查询说明和 sqlc 提供的来源文件名会自动保留在生成方法的文档注释中。可开启 `emit_sql_as_comment: true` 额外显示语句。示例、命名和限制见 [参数记录与生成文档](docs/development.md)。
 
 ## 连接与嵌套事务
 
@@ -174,7 +189,7 @@ plugins:
 
 这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
-插件选项包括 `module`、`emit_table_models`、`requires`、`overrides` 和 `rename`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+插件选项包括 `module`、`emit_table_models`、`emit_params_struct`、`emit_sql_as_comment`、`requires`、`overrides` 和 `rename`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 
 ## 数据库枚举与类型覆盖
 
@@ -286,6 +301,8 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 新增覆盖动态列表重编号、批量行数检查、逐行读取的提前退出、导入失败回滚与连接复用、触发器影响行数，以及多维数组、唯一标识数组、时刻及文档和二进制数组的读写。重命名示例验证共享记录、参数、批量导入、嵌套结果和类型覆盖通配符共同使用。
 
 超时测试验证保存点恢复、原会话配置保留、流式读取提前退出、每批次项目独立计时、导入回滚，以及单连接池的连接复用。
+
+`make check` 还会执行 `crsql check`，检查生成示例是否过期。新增测试覆盖检查过程不修改文件、多输出和其他生成器隔离，以及普通参数记录的数量检查、转换器、重命名、逐行读取和事务行为。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 

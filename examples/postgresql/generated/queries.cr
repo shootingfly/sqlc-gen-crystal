@@ -174,11 +174,55 @@ module Example::Store
     end
   end
 
+  struct CreateAuthorParams
+    getter name : String
+    getter bio : String?
+
+    def initialize(@name : String, @bio : String?)
+    end
+  end
+
+  struct GetAuthorParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   struct FindAuthorByNameRow
     getter id : Int64
     getter name : String
 
     def initialize(@id : Int64, @name : String)
+    end
+  end
+
+  struct FindAuthorByNameParams
+    getter name : String
+
+    def initialize(@name : String)
+    end
+  end
+
+  struct RenameAuthorParams
+    getter name : String
+    getter id : Int64
+
+    def initialize(@name : String, @id : Int64)
+    end
+  end
+
+  struct DeactivateAuthorParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct DeleteAuthorParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
     end
   end
 
@@ -188,6 +232,14 @@ module Example::Store
     getter title : String
 
     def initialize(@id : Int64, @author_id : Int64, @title : String)
+    end
+  end
+
+  struct CreateBookParams
+    getter author_id : Int64
+    getter title : String
+
+    def initialize(@author_id : Int64, @title : String)
     end
   end
 
@@ -215,7 +267,36 @@ module Example::Store
     end
   end
 
+  struct FindAuthorsByIdsParams
+    getter ids : Array(Int64?)
+
+    def initialize(@ids : Array(Int64?))
+    end
+  end
+
   struct RoundTripTypesRow
+    getter small_value : Int16
+    getter integer_value : Int32
+    getter big_value : Int64
+    getter real_value : Float32
+    getter double_value : Float64
+    getter bool_value : Bool
+    getter text_value : String
+    getter bytes_value : Bytes
+    getter date_value : Time
+    getter timestamp_value : Time
+    getter zoned_value : Time
+    getter uuid_value : UUID
+    getter json_value : JSON::Any
+    getter jsonb_value : JSON::Any
+    getter numeric_value : PG::Numeric
+    getter interval_value : PG::Interval
+
+    def initialize(@small_value : Int16, @integer_value : Int32, @big_value : Int64, @real_value : Float32, @double_value : Float64, @bool_value : Bool, @text_value : String, @bytes_value : Bytes, @date_value : Time, @timestamp_value : Time, @zoned_value : Time, @uuid_value : UUID, @json_value : JSON::Any, @jsonb_value : JSON::Any, @numeric_value : PG::Numeric, @interval_value : PG::Interval)
+    end
+  end
+
+  struct RoundTripTypesParams
     getter small_value : Int16
     getter integer_value : Int32
     getter big_value : Int64
@@ -244,7 +325,21 @@ module Example::Store
     end
   end
 
+  struct EchoArrayParams
+    getter items : Array(Int32?)
+
+    def initialize(@items : Array(Int32?))
+    end
+  end
+
   struct EchoNullableArrayRow
+    getter items : Array(Int32?)?
+
+    def initialize(@items : Array(Int32?)?)
+    end
+  end
+
+  struct EchoNullableArrayParams
     getter items : Array(Int32?)?
 
     def initialize(@items : Array(Int32?)?)
@@ -265,6 +360,13 @@ module Example::Store
     end
   end
 
+  struct EchoNullableDocumentParams
+    getter payload : JSON::Any?
+
+    def initialize(@payload : JSON::Any?)
+    end
+  end
+
   struct UnusualNamesRow
     getter class_ : String
     getter to_s_ : String
@@ -276,7 +378,47 @@ module Example::Store
     end
   end
 
+  struct UnusualNamesParams
+    getter rs : String
+    getter __sqlc_rs : String
+
+    def initialize(@rs : String, @__sqlc_rs : String)
+    end
+  end
+
+  struct ParameterRecordNamesRow
+    getter params : String
+    getter row : String
+
+    def initialize(@params : String, @row : String)
+    end
+  end
+
+  struct ParameterRecordNamesParams
+    getter params : String
+    getter row : String
+
+    def initialize(@params : String, @row : String)
+    end
+  end
+
   struct RoundTripArraysRow
+    getter small_values : Array(Int16?)
+    getter big_values : Array(Int64?)
+    getter real_values : Array(Float32?)
+    getter double_values : Array(Float64?)
+    getter bool_values : Array(Bool?)
+    getter text_values : Array(String?)
+    getter date_values : Array(Time?)
+    getter timestamp_values : Array(Time?)
+    getter zoned_values : Array(Time?)
+    getter numeric_values : Array(PG::Numeric?)
+
+    def initialize(@small_values : Array(Int16?), @big_values : Array(Int64?), @real_values : Array(Float32?), @double_values : Array(Float64?), @bool_values : Array(Bool?), @text_values : Array(String?), @date_values : Array(Time?), @timestamp_values : Array(Time?), @zoned_values : Array(Time?), @numeric_values : Array(PG::Numeric?))
+    end
+  end
+
+  struct RoundTripArraysParams
     getter small_values : Array(Int16?)
     getter big_values : Array(Int64?)
     getter real_values : Array(Float32?)
@@ -307,6 +449,13 @@ module Example::Store
     getter books : BooksRow?
 
     def initialize(@authors : AuthorsRow?, @books : BooksRow?)
+    end
+  end
+
+  struct GetNestedAuthorBookParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
     end
   end
 
@@ -355,6 +504,23 @@ module Example::Store
     getter name : String
 
     def initialize(@id : Int64, @name : String)
+    end
+  end
+
+  struct FindAuthorsByListParams
+    getter excluded : String
+    getter ids : Array(Int64)
+    getter names : Array(String)
+
+    def initialize(@excluded : String, @ids : Array(Int64), @names : Array(String))
+    end
+  end
+
+  struct DeleteAuthorsByListParams
+    getter ids : Array(Int64)
+    getter excluded : String
+
+    def initialize(@ids : Array(Int64), @excluded : String)
     end
   end
 
@@ -461,6 +627,24 @@ module Example::Store
     end
   end
 
+  struct GetArraySampleParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct SaveArraySampleParams
+    getter id : Int64
+    getter matrix : Array(Array(Int32?))?
+    getter cube : Array(Array(Array(String?)))?
+    getter statuses : Array(Array(AuthorStatus?))?
+    getter uuids : Array(UUID?)?
+
+    def initialize(@id : Int64, @matrix : Array(Array(Int32?))?, @cube : Array(Array(Array(String?)))?, @statuses : Array(Array(AuthorStatus?))?, @uuids : Array(UUID?)?)
+    end
+  end
+
   struct ListNestedArraySamplesRow
     getter authors : AuthorsRow?
     getter array_samples : ArraySamplesRow?
@@ -481,6 +665,28 @@ module Example::Store
     getter durations : Array(Array(PG::Interval?))?
 
     def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
+    end
+  end
+
+  struct SaveCommonValueParams
+    getter id : Int64
+    getter clock : TimeOfDay
+    getter zoned_clock : TimeWithZone?
+    getter clocks : Array(Array(TimeOfDay?))?
+    getter zoned_clocks : Array(TimeWithZone?)?
+    getter documents : Array(JSON::Any?)?
+    getter binary_documents : Array(Array(JSON::Any?))?
+    getter binaries : Array(Bytes?)?
+    getter durations : Array(Array(PG::Interval?))?
+
+    def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
+    end
+  end
+
+  struct GetCommonValueParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
     end
   end
 
@@ -515,6 +721,14 @@ module Example::Store
     end
   end
 
+  struct ExtraScalarTypesParams
+    getter document : String
+    getter object_id_ : UInt32
+
+    def initialize(@document : String, @object_id_ : UInt32)
+    end
+  end
+
   struct ReadStatementTimeoutRow
     getter configured_timeout : String
     getter backend_id : Int32
@@ -530,10 +744,33 @@ module Example::Store
     end
   end
 
+  struct WaitForValueParams
+    getter seconds : Float64
+
+    def initialize(@seconds : Float64)
+    end
+  end
+
   struct WaitForValuesRow
     getter value : Int32
 
     def initialize(@value : Int32)
+    end
+  end
+
+  struct WaitForValuesParams
+    getter seconds : Float64
+
+    def initialize(@seconds : Float64)
+    end
+  end
+
+  struct RenameAuthorAfterWaitParams
+    getter name : String
+    getter id : Int64
+    getter seconds : Float64
+
+    def initialize(@name : String, @id : Int64, @seconds : Float64)
     end
   end
 
@@ -551,6 +788,14 @@ module Example::Store
     getter value : String
 
     def initialize(@setting_value : Int32, @value : String)
+    end
+  end
+
+  struct TimeoutParameterNamesParams
+    getter statement_timeout : Int32
+    getter __crsql_executor : String
+
+    def initialize(@statement_timeout : Int32, @__crsql_executor : String)
     end
   end
 
@@ -918,6 +1163,38 @@ module Example::Store
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio)\nVALUES ($1, $2)\nRETURNING id, name, bio, active"
 
+    #  创建作者，保留可空简介。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # VALUES ($1, $2)
+    # RETURNING id, name, bio, active
+    # ```
+    def create_author(params : CreateAuthorParams) : AuthorsRow
+      self.create_author(name: params.name, bio: params.bio)
+    end
+
+    #  创建作者，保留可空简介。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # VALUES ($1, $2)
+    # RETURNING id, name, bio, active
+    # ```
+    def create_author?(params : CreateAuthorParams) : AuthorsRow?
+      self.create_author?(name: params.name, bio: params.bio)
+    end
+
+    #  创建作者，保留可空简介。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # VALUES ($1, $2)
+    # RETURNING id, name, bio, active
+    # ```
     def create_author(*, name : String, bio : String?) : AuthorsRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
@@ -926,6 +1203,14 @@ module Example::Store
       end
     end
 
+    #  创建作者，保留可空简介。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # VALUES ($1, $2)
+    # RETURNING id, name, bio, active
+    # ```
     def create_author?(*, name : String, bio : String?) : AuthorsRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(CREATE_AUTHOR_SQL, name, bio) do |__sqlc_rs|
@@ -936,6 +1221,29 @@ module Example::Store
 
     GET_AUTHOR_SQL = "SELECT id, name, bio, active FROM authors WHERE id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors WHERE id = $1
+    # ```
+    def get_author(params : GetAuthorParams) : AuthorsRow
+      self.get_author(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors WHERE id = $1
+    # ```
+    def get_author?(params : GetAuthorParams) : AuthorsRow?
+      self.get_author?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors WHERE id = $1
+    # ```
     def get_author(*, id : Int64) : AuthorsRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_AUTHOR_SQL, id) do |__sqlc_rs|
@@ -944,6 +1252,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors WHERE id = $1
+    # ```
     def get_author?(*, id : Int64) : AuthorsRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_AUTHOR_SQL, id) do |__sqlc_rs|
@@ -954,6 +1267,29 @@ module Example::Store
 
     FIND_AUTHOR_BY_NAME_SQL = "SELECT id, name FROM authors WHERE name = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
+    def find_author_by_name(params : FindAuthorByNameParams) : FindAuthorByNameRow
+      self.find_author_by_name(name: params.name)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
+    def find_author_by_name?(params : FindAuthorByNameParams) : FindAuthorByNameRow?
+      self.find_author_by_name?(name: params.name)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def find_author_by_name(*, name : String) : FindAuthorByNameRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
@@ -962,6 +1298,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def find_author_by_name?(*, name : String) : FindAuthorByNameRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(FIND_AUTHOR_BY_NAME_SQL, name) do |__sqlc_rs|
@@ -972,6 +1313,11 @@ module Example::Store
 
     LIST_AUTHORS_SQL = "SELECT id, name, bio, active FROM authors ORDER BY id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors ORDER BY id
+    # ```
     def list_authors : Array(AuthorsRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_AUTHORS_SQL) do |__sqlc_rs|
@@ -980,6 +1326,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name, bio, active FROM authors ORDER BY id
+    # ```
     def list_authors(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_AUTHORS_SQL) do |__sqlc_rs|
@@ -991,6 +1342,20 @@ module Example::Store
 
     RENAME_AUTHOR_SQL = "UPDATE authors SET name = $1 WHERE id = $2"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    # ```
+    def rename_author(params : RenameAuthorParams) : Int64
+      self.rename_author(name: params.name, id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    # ```
     def rename_author(*, name : String, id : Int64) : Int64
       __crsql_execute do |__crsql_executor|
         __crsql_executor.exec(RENAME_AUTHOR_SQL, name, id).rows_affected
@@ -999,6 +1364,20 @@ module Example::Store
 
     DEACTIVATE_AUTHOR_SQL = "UPDATE authors SET active = false WHERE id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET active = false WHERE id = $1
+    # ```
+    def deactivate_author(params : DeactivateAuthorParams) : Nil
+      self.deactivate_author(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET active = false WHERE id = $1
+    # ```
     def deactivate_author(*, id : Int64) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.exec(DEACTIVATE_AUTHOR_SQL, id)
@@ -1008,6 +1387,20 @@ module Example::Store
 
     DELETE_AUTHOR_SQL = "DELETE FROM authors WHERE id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # DELETE FROM authors WHERE id = $1
+    # ```
+    def delete_author(params : DeleteAuthorParams) : DB::ExecResult
+      self.delete_author(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # DELETE FROM authors WHERE id = $1
+    # ```
     def delete_author(*, id : Int64) : DB::ExecResult
       __crsql_execute do |__crsql_executor|
         __crsql_executor.exec(DELETE_AUTHOR_SQL, id)
@@ -1016,6 +1409,35 @@ module Example::Store
 
     CREATE_BOOK_SQL = "INSERT INTO books (author_id, title)\nVALUES ($1, $2)\nRETURNING id, author_id, title"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO books (author_id, title)
+    # VALUES ($1, $2)
+    # RETURNING id, author_id, title
+    # ```
+    def create_book(params : CreateBookParams) : BooksRow
+      self.create_book(author_id: params.author_id, title: params.title)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO books (author_id, title)
+    # VALUES ($1, $2)
+    # RETURNING id, author_id, title
+    # ```
+    def create_book?(params : CreateBookParams) : BooksRow?
+      self.create_book?(author_id: params.author_id, title: params.title)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO books (author_id, title)
+    # VALUES ($1, $2)
+    # RETURNING id, author_id, title
+    # ```
     def create_book(*, author_id : Int64, title : String) : BooksRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
@@ -1024,6 +1446,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO books (author_id, title)
+    # VALUES ($1, $2)
+    # RETURNING id, author_id, title
+    # ```
     def create_book?(*, author_id : Int64, title : String) : BooksRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(CREATE_BOOK_SQL, author_id, title) do |__sqlc_rs|
@@ -1034,6 +1463,13 @@ module Example::Store
 
     LIST_AUTHOR_BOOKS_SQL = "SELECT authors.id AS author_id, books.id AS book_id, books.title\nFROM authors LEFT JOIN books ON books.author_id = authors.id\nORDER BY authors.id, books.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT authors.id AS author_id, books.id AS book_id, books.title
+    # FROM authors LEFT JOIN books ON books.author_id = authors.id
+    # ORDER BY authors.id, books.id
+    # ```
     def list_author_books : Array(ListAuthorBooksRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -1042,6 +1478,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT authors.id AS author_id, books.id AS book_id, books.title
+    # FROM authors LEFT JOIN books ON books.author_id = authors.id
+    # ORDER BY authors.id, books.id
+    # ```
     def list_author_books(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -1053,6 +1496,11 @@ module Example::Store
 
     COUNT_AUTHORS_SQL = "SELECT count(*) AS total FROM authors"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT count(*) AS total FROM authors
+    # ```
     def count_authors : CountAuthorsRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(COUNT_AUTHORS_SQL) do |__sqlc_rs|
@@ -1061,6 +1509,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT count(*) AS total FROM authors
+    # ```
     def count_authors? : CountAuthorsRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(COUNT_AUTHORS_SQL) do |__sqlc_rs|
@@ -1071,6 +1524,37 @@ module Example::Store
 
     FIND_AUTHORS_BY_IDS_SQL = "SELECT id, name FROM authors\nWHERE id = ANY($1::bigint[]) ORDER BY id"
 
+    #  按编号查找作者；空数组返回空结果。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE id = ANY($1::bigint[]) ORDER BY id
+    # ```
+    def find_authors_by_ids(params : FindAuthorsByIdsParams) : Array(FindAuthorsByIdsRow)
+      self.find_authors_by_ids(ids: params.ids)
+    end
+
+    #  按编号查找作者；空数组返回空结果。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE id = ANY($1::bigint[]) ORDER BY id
+    # ```
+    def find_authors_by_ids(params : FindAuthorsByIdsParams, &) : Nil
+      self.find_authors_by_ids(ids: params.ids) do |row|
+        yield row
+      end
+    end
+
+    #  按编号查找作者；空数组返回空结果。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE id = ANY($1::bigint[]) ORDER BY id
+    # ```
     def find_authors_by_ids(*, ids : Array(Int64?)) : Array(FindAuthorsByIdsRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
@@ -1079,6 +1563,13 @@ module Example::Store
       end
     end
 
+    #  按编号查找作者；空数组返回空结果。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE id = ANY($1::bigint[]) ORDER BY id
+    # ```
     def find_authors_by_ids(*, ids : Array(Int64?), &) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(FIND_AUTHORS_BY_IDS_SQL, ids) do |__sqlc_rs|
@@ -1090,6 +1581,77 @@ module Example::Store
 
     ROUND_TRIP_TYPES_SQL = "SELECT\n  $1::smallint AS small_value,\n  $2::integer AS integer_value,\n  $3::bigint AS big_value,\n  $4::real AS real_value,\n  $5::double precision AS double_value,\n  $6::boolean AS bool_value,\n  $7::text AS text_value,\n  $8::bytea AS bytes_value,\n  $9::date AS date_value,\n  $10::timestamp AS timestamp_value,\n  $11::timestamptz AS zoned_value,\n  $12::uuid AS uuid_value,\n  $13::json AS json_value,\n  $14::jsonb AS jsonb_value,\n  $15::numeric AS numeric_value,\n  $16::interval AS interval_value"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint AS small_value,
+    #   $2::integer AS integer_value,
+    #   $3::bigint AS big_value,
+    #   $4::real AS real_value,
+    #   $5::double precision AS double_value,
+    #   $6::boolean AS bool_value,
+    #   $7::text AS text_value,
+    #   $8::bytea AS bytes_value,
+    #   $9::date AS date_value,
+    #   $10::timestamp AS timestamp_value,
+    #   $11::timestamptz AS zoned_value,
+    #   $12::uuid AS uuid_value,
+    #   $13::json AS json_value,
+    #   $14::jsonb AS jsonb_value,
+    #   $15::numeric AS numeric_value,
+    #   $16::interval AS interval_value
+    # ```
+    def round_trip_types(params : RoundTripTypesParams) : RoundTripTypesRow
+      self.round_trip_types(small_value: params.small_value, integer_value: params.integer_value, big_value: params.big_value, real_value: params.real_value, double_value: params.double_value, bool_value: params.bool_value, text_value: params.text_value, bytes_value: params.bytes_value, date_value: params.date_value, timestamp_value: params.timestamp_value, zoned_value: params.zoned_value, uuid_value: params.uuid_value, json_value: params.json_value, jsonb_value: params.jsonb_value, numeric_value: params.numeric_value, interval_value: params.interval_value)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint AS small_value,
+    #   $2::integer AS integer_value,
+    #   $3::bigint AS big_value,
+    #   $4::real AS real_value,
+    #   $5::double precision AS double_value,
+    #   $6::boolean AS bool_value,
+    #   $7::text AS text_value,
+    #   $8::bytea AS bytes_value,
+    #   $9::date AS date_value,
+    #   $10::timestamp AS timestamp_value,
+    #   $11::timestamptz AS zoned_value,
+    #   $12::uuid AS uuid_value,
+    #   $13::json AS json_value,
+    #   $14::jsonb AS jsonb_value,
+    #   $15::numeric AS numeric_value,
+    #   $16::interval AS interval_value
+    # ```
+    def round_trip_types?(params : RoundTripTypesParams) : RoundTripTypesRow?
+      self.round_trip_types?(small_value: params.small_value, integer_value: params.integer_value, big_value: params.big_value, real_value: params.real_value, double_value: params.double_value, bool_value: params.bool_value, text_value: params.text_value, bytes_value: params.bytes_value, date_value: params.date_value, timestamp_value: params.timestamp_value, zoned_value: params.zoned_value, uuid_value: params.uuid_value, json_value: params.json_value, jsonb_value: params.jsonb_value, numeric_value: params.numeric_value, interval_value: params.interval_value)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint AS small_value,
+    #   $2::integer AS integer_value,
+    #   $3::bigint AS big_value,
+    #   $4::real AS real_value,
+    #   $5::double precision AS double_value,
+    #   $6::boolean AS bool_value,
+    #   $7::text AS text_value,
+    #   $8::bytea AS bytes_value,
+    #   $9::date AS date_value,
+    #   $10::timestamp AS timestamp_value,
+    #   $11::timestamptz AS zoned_value,
+    #   $12::uuid AS uuid_value,
+    #   $13::json AS json_value,
+    #   $14::jsonb AS jsonb_value,
+    #   $15::numeric AS numeric_value,
+    #   $16::interval AS interval_value
+    # ```
     def round_trip_types(*, small_value : Int16, integer_value : Int32, big_value : Int64, real_value : Float32, double_value : Float64, bool_value : Bool, text_value : String, bytes_value : Bytes, date_value : Time, timestamp_value : Time, zoned_value : Time, uuid_value : UUID, json_value : JSON::Any, jsonb_value : JSON::Any, numeric_value : PG::Numeric, interval_value : PG::Interval) : RoundTripTypesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
@@ -1098,6 +1660,27 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint AS small_value,
+    #   $2::integer AS integer_value,
+    #   $3::bigint AS big_value,
+    #   $4::real AS real_value,
+    #   $5::double precision AS double_value,
+    #   $6::boolean AS bool_value,
+    #   $7::text AS text_value,
+    #   $8::bytea AS bytes_value,
+    #   $9::date AS date_value,
+    #   $10::timestamp AS timestamp_value,
+    #   $11::timestamptz AS zoned_value,
+    #   $12::uuid AS uuid_value,
+    #   $13::json AS json_value,
+    #   $14::jsonb AS jsonb_value,
+    #   $15::numeric AS numeric_value,
+    #   $16::interval AS interval_value
+    # ```
     def round_trip_types?(*, small_value : Int16, integer_value : Int32, big_value : Int64, real_value : Float32, double_value : Float64, bool_value : Bool, text_value : String, bytes_value : Bytes, date_value : Time, timestamp_value : Time, zoned_value : Time, uuid_value : UUID, json_value : JSON::Any, jsonb_value : JSON::Any, numeric_value : PG::Numeric, interval_value : PG::Interval) : RoundTripTypesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(ROUND_TRIP_TYPES_SQL, small_value, integer_value, big_value, real_value, double_value, bool_value, text_value, bytes_value, date_value, timestamp_value, zoned_value, uuid_value, json_value.to_json, jsonb_value.to_json, numeric_value, interval_value) do |__sqlc_rs|
@@ -1108,6 +1691,29 @@ module Example::Store
 
     ECHO_ARRAY_SQL = "SELECT $1::integer[] AS items"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer[] AS items
+    # ```
+    def echo_array(params : EchoArrayParams) : EchoArrayRow
+      self.echo_array(items: params.items)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer[] AS items
+    # ```
+    def echo_array?(params : EchoArrayParams) : EchoArrayRow?
+      self.echo_array?(items: params.items)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer[] AS items
+    # ```
     def echo_array(*, items : Array(Int32?)) : EchoArrayRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
@@ -1116,6 +1722,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer[] AS items
+    # ```
     def echo_array?(*, items : Array(Int32?)) : EchoArrayRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(ECHO_ARRAY_SQL, items) do |__sqlc_rs|
@@ -1126,6 +1737,38 @@ module Example::Store
 
     ECHO_NULLABLE_ARRAY_SQL = "INSERT INTO array_values (id, items)\nVALUES (1, $1::integer[])\nON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items\nRETURNING items"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_values (id, items)
+    # VALUES (1, $1::integer[])
+    # ON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items
+    # RETURNING items
+    # ```
+    def echo_nullable_array(params : EchoNullableArrayParams) : EchoNullableArrayRow
+      self.echo_nullable_array(items: params.items)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_values (id, items)
+    # VALUES (1, $1::integer[])
+    # ON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items
+    # RETURNING items
+    # ```
+    def echo_nullable_array?(params : EchoNullableArrayParams) : EchoNullableArrayRow?
+      self.echo_nullable_array?(items: params.items)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_values (id, items)
+    # VALUES (1, $1::integer[])
+    # ON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items
+    # RETURNING items
+    # ```
     def echo_nullable_array(*, items : Array(Int32?)?) : EchoNullableArrayRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
@@ -1134,6 +1777,14 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_values (id, items)
+    # VALUES (1, $1::integer[])
+    # ON CONFLICT (id) DO UPDATE SET items = EXCLUDED.items
+    # RETURNING items
+    # ```
     def echo_nullable_array?(*, items : Array(Int32?)?) : EchoNullableArrayRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(ECHO_NULLABLE_ARRAY_SQL, items) do |__sqlc_rs|
@@ -1144,6 +1795,11 @@ module Example::Store
 
     LITERAL_TEXT_SQL = "SELECT '\#{not_crystal_code}'::text AS value"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT '#{not_crystal_code}'::text AS value
+    # ```
     def literal_text : LiteralTextRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(LITERAL_TEXT_SQL) do |__sqlc_rs|
@@ -1152,6 +1808,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT '#{not_crystal_code}'::text AS value
+    # ```
     def literal_text? : LiteralTextRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(LITERAL_TEXT_SQL) do |__sqlc_rs|
@@ -1162,6 +1823,38 @@ module Example::Store
 
     ECHO_NULLABLE_DOCUMENT_SQL = "INSERT INTO document_values (id, payload)\nVALUES (1, $1::jsonb)\nON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload\nRETURNING payload"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO document_values (id, payload)
+    # VALUES (1, $1::jsonb)
+    # ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload
+    # RETURNING payload
+    # ```
+    def echo_nullable_document(params : EchoNullableDocumentParams) : EchoNullableDocumentRow
+      self.echo_nullable_document(payload: params.payload)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO document_values (id, payload)
+    # VALUES (1, $1::jsonb)
+    # ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload
+    # RETURNING payload
+    # ```
+    def echo_nullable_document?(params : EchoNullableDocumentParams) : EchoNullableDocumentRow?
+      self.echo_nullable_document?(payload: params.payload)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO document_values (id, payload)
+    # VALUES (1, $1::jsonb)
+    # ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload
+    # RETURNING payload
+    # ```
     def echo_nullable_document(*, payload : JSON::Any?) : EchoNullableDocumentRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
@@ -1170,6 +1863,14 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO document_values (id, payload)
+    # VALUES (1, $1::jsonb)
+    # ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload
+    # RETURNING payload
+    # ```
     def echo_nullable_document?(*, payload : JSON::Any?) : EchoNullableDocumentRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(ECHO_NULLABLE_DOCUMENT_SQL, payload.try(&.to_json)) do |__sqlc_rs|
@@ -1180,6 +1881,44 @@ module Example::Store
 
     UNUSUAL_NAMES_SQL = "SELECT\n  $1::text AS \"class\",\n  $2::text AS \"to_s\",\n  1::integer AS \"user-id\",\n  2::integer AS user_id,\n  3::integer AS \"3d\""
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::text AS "class",
+    #   $2::text AS "to_s",
+    #   1::integer AS "user-id",
+    #   2::integer AS user_id,
+    #   3::integer AS "3d"
+    # ```
+    def unusual_names(params : UnusualNamesParams) : UnusualNamesRow
+      self.unusual_names(rs: params.rs, __sqlc_rs: params.__sqlc_rs)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::text AS "class",
+    #   $2::text AS "to_s",
+    #   1::integer AS "user-id",
+    #   2::integer AS user_id,
+    #   3::integer AS "3d"
+    # ```
+    def unusual_names?(params : UnusualNamesParams) : UnusualNamesRow?
+      self.unusual_names?(rs: params.rs, __sqlc_rs: params.__sqlc_rs)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::text AS "class",
+    #   $2::text AS "to_s",
+    #   1::integer AS "user-id",
+    #   2::integer AS user_id,
+    #   3::integer AS "3d"
+    # ```
     def unusual_names(*, rs : String, __sqlc_rs : String) : UnusualNamesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
@@ -1188,6 +1927,16 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::text AS "class",
+    #   $2::text AS "to_s",
+    #   1::integer AS "user-id",
+    #   2::integer AS user_id,
+    #   3::integer AS "3d"
+    # ```
     def unusual_names?(*, rs : String, __sqlc_rs : String) : UnusualNamesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(UNUSUAL_NAMES_SQL, rs, __sqlc_rs) do |__sqlc_rs_|
@@ -1196,8 +1945,114 @@ module Example::Store
       end
     end
 
+    PARAMETER_RECORD_NAMES_SQL = "SELECT $1::text AS params, $2::text AS row"
+
+    #  验证参数名与参数记录和块变量重名时的调用。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::text AS params, $2::text AS row
+    # ```
+    def parameter_record_names(params : ParameterRecordNamesParams) : Array(ParameterRecordNamesRow)
+      self.parameter_record_names(params: params.params, row: params.row)
+    end
+
+    #  验证参数名与参数记录和块变量重名时的调用。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::text AS params, $2::text AS row
+    # ```
+    def parameter_record_names(params : ParameterRecordNamesParams, &) : Nil
+      self.parameter_record_names(params: params.params, row: params.row) do |row|
+        yield row
+      end
+    end
+
+    #  验证参数名与参数记录和块变量重名时的调用。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::text AS params, $2::text AS row
+    # ```
+    def parameter_record_names(*, params : String, row : String) : Array(ParameterRecordNamesRow)
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_all(PARAMETER_RECORD_NAMES_SQL, params, row) do |__sqlc_rs|
+          ParameterRecordNamesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(String))
+        end
+      end
+    end
+
+    #  验证参数名与参数记录和块变量重名时的调用。
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::text AS params, $2::text AS row
+    # ```
+    def parameter_record_names(*, params : String, row : String, &) : Nil
+      __crsql_execute do |__crsql_executor|
+        __crsql_executor.query_each(PARAMETER_RECORD_NAMES_SQL, params, row) do |__sqlc_rs|
+          yield ParameterRecordNamesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(String))
+        end
+        nil
+      end
+    end
+
     ROUND_TRIP_ARRAYS_SQL = "SELECT\n  $1::smallint[] AS small_values,\n  $2::bigint[] AS big_values,\n  $3::real[] AS real_values,\n  $4::double precision[] AS double_values,\n  $5::boolean[] AS bool_values,\n  $6::text[] AS text_values,\n  $7::date[] AS date_values,\n  $8::timestamp[] AS timestamp_values,\n  $9::timestamptz[] AS zoned_values,\n  $10::numeric[] AS numeric_values"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint[] AS small_values,
+    #   $2::bigint[] AS big_values,
+    #   $3::real[] AS real_values,
+    #   $4::double precision[] AS double_values,
+    #   $5::boolean[] AS bool_values,
+    #   $6::text[] AS text_values,
+    #   $7::date[] AS date_values,
+    #   $8::timestamp[] AS timestamp_values,
+    #   $9::timestamptz[] AS zoned_values,
+    #   $10::numeric[] AS numeric_values
+    # ```
+    def round_trip_arrays(params : RoundTripArraysParams) : RoundTripArraysRow
+      self.round_trip_arrays(small_values: params.small_values, big_values: params.big_values, real_values: params.real_values, double_values: params.double_values, bool_values: params.bool_values, text_values: params.text_values, date_values: params.date_values, timestamp_values: params.timestamp_values, zoned_values: params.zoned_values, numeric_values: params.numeric_values)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint[] AS small_values,
+    #   $2::bigint[] AS big_values,
+    #   $3::real[] AS real_values,
+    #   $4::double precision[] AS double_values,
+    #   $5::boolean[] AS bool_values,
+    #   $6::text[] AS text_values,
+    #   $7::date[] AS date_values,
+    #   $8::timestamp[] AS timestamp_values,
+    #   $9::timestamptz[] AS zoned_values,
+    #   $10::numeric[] AS numeric_values
+    # ```
+    def round_trip_arrays?(params : RoundTripArraysParams) : RoundTripArraysRow?
+      self.round_trip_arrays?(small_values: params.small_values, big_values: params.big_values, real_values: params.real_values, double_values: params.double_values, bool_values: params.bool_values, text_values: params.text_values, date_values: params.date_values, timestamp_values: params.timestamp_values, zoned_values: params.zoned_values, numeric_values: params.numeric_values)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint[] AS small_values,
+    #   $2::bigint[] AS big_values,
+    #   $3::real[] AS real_values,
+    #   $4::double precision[] AS double_values,
+    #   $5::boolean[] AS bool_values,
+    #   $6::text[] AS text_values,
+    #   $7::date[] AS date_values,
+    #   $8::timestamp[] AS timestamp_values,
+    #   $9::timestamptz[] AS zoned_values,
+    #   $10::numeric[] AS numeric_values
+    # ```
     def round_trip_arrays(*, small_values : Array(Int16?), big_values : Array(Int64?), real_values : Array(Float32?), double_values : Array(Float64?), bool_values : Array(Bool?), text_values : Array(String?), date_values : Array(Time?), timestamp_values : Array(Time?), zoned_values : Array(Time?), numeric_values : Array(PG::Numeric?)) : RoundTripArraysRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
@@ -1206,6 +2061,21 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT
+    #   $1::smallint[] AS small_values,
+    #   $2::bigint[] AS big_values,
+    #   $3::real[] AS real_values,
+    #   $4::double precision[] AS double_values,
+    #   $5::boolean[] AS bool_values,
+    #   $6::text[] AS text_values,
+    #   $7::date[] AS date_values,
+    #   $8::timestamp[] AS timestamp_values,
+    #   $9::timestamptz[] AS zoned_values,
+    #   $10::numeric[] AS numeric_values
+    # ```
     def round_trip_arrays?(*, small_values : Array(Int16?), big_values : Array(Int64?), real_values : Array(Float32?), double_values : Array(Float64?), bool_values : Array(Bool?), text_values : Array(String?), date_values : Array(Time?), timestamp_values : Array(Time?), zoned_values : Array(Time?), numeric_values : Array(PG::Numeric?)) : RoundTripArraysRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(ROUND_TRIP_ARRAYS_SQL, small_values, big_values, real_values, double_values, bool_values, text_values, date_values, timestamp_values, zoned_values, numeric_values) do |__sqlc_rs|
@@ -1216,6 +2086,13 @@ module Example::Store
 
     LIST_NESTED_AUTHOR_BOOKS_SQL = "SELECT 41::integer AS before_marker, a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title, 99::integer AS marker\nFROM authors a LEFT JOIN books b ON b.author_id = a.id\nORDER BY a.id, b.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 41::integer AS before_marker, a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title, 99::integer AS marker
+    # FROM authors a LEFT JOIN books b ON b.author_id = a.id
+    # ORDER BY a.id, b.id
+    # ```
     def list_nested_author_books : Array(ListNestedAuthorBooksRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -1224,6 +2101,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 41::integer AS before_marker, a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title, 99::integer AS marker
+    # FROM authors a LEFT JOIN books b ON b.author_id = a.id
+    # ORDER BY a.id, b.id
+    # ```
     def list_nested_author_books(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_AUTHOR_BOOKS_SQL) do |__sqlc_rs|
@@ -1235,6 +2119,35 @@ module Example::Store
 
     GET_NESTED_AUTHOR_BOOK_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a INNER JOIN books b ON b.author_id = a.id\nWHERE b.id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a INNER JOIN books b ON b.author_id = a.id
+    # WHERE b.id = $1
+    # ```
+    def get_nested_author_book(params : GetNestedAuthorBookParams) : GetNestedAuthorBookRow
+      self.get_nested_author_book(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a INNER JOIN books b ON b.author_id = a.id
+    # WHERE b.id = $1
+    # ```
+    def get_nested_author_book?(params : GetNestedAuthorBookParams) : GetNestedAuthorBookRow?
+      self.get_nested_author_book?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a INNER JOIN books b ON b.author_id = a.id
+    # WHERE b.id = $1
+    # ```
     def get_nested_author_book(*, id : Int64) : GetNestedAuthorBookRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
@@ -1243,6 +2156,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a INNER JOIN books b ON b.author_id = a.id
+    # WHERE b.id = $1
+    # ```
     def get_nested_author_book?(*, id : Int64) : GetNestedAuthorBookRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_NESTED_AUTHOR_BOOK_SQL, id) do |__sqlc_rs|
@@ -1253,6 +2173,13 @@ module Example::Store
 
     LIST_NESTED_SELF_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, other.id, other.name, other.bio, other.active\nFROM authors a LEFT JOIN authors other ON other.id = a.id + 1\nORDER BY a.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, other.id, other.name, other.bio, other.active
+    # FROM authors a LEFT JOIN authors other ON other.id = a.id + 1
+    # ORDER BY a.id
+    # ```
     def list_nested_self_join : Array(ListNestedSelfJoinRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
@@ -1261,6 +2188,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, other.id, other.name, other.bio, other.active
+    # FROM authors a LEFT JOIN authors other ON other.id = a.id + 1
+    # ORDER BY a.id
+    # ```
     def list_nested_self_join(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_SELF_JOIN_SQL) do |__sqlc_rs|
@@ -1272,6 +2206,13 @@ module Example::Store
 
     LIST_NESTED_RIGHT_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a RIGHT JOIN books b ON a.id = -b.author_id\nORDER BY b.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a RIGHT JOIN books b ON a.id = -b.author_id
+    # ORDER BY b.id
+    # ```
     def list_nested_right_join : Array(ListNestedRightJoinRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
@@ -1280,6 +2221,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a RIGHT JOIN books b ON a.id = -b.author_id
+    # ORDER BY b.id
+    # ```
     def list_nested_right_join(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_RIGHT_JOIN_SQL) do |__sqlc_rs|
@@ -1291,6 +2239,13 @@ module Example::Store
 
     LIST_NESTED_FULL_JOIN_SQL = "SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title\nFROM authors a FULL JOIN books b ON a.id = -b.author_id\nORDER BY a.id NULLS LAST, b.id NULLS LAST"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a FULL JOIN books b ON a.id = -b.author_id
+    # ORDER BY a.id NULLS LAST, b.id NULLS LAST
+    # ```
     def list_nested_full_join : Array(ListNestedFullJoinRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
@@ -1299,6 +2254,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, b.id, b.author_id, b.title
+    # FROM authors a FULL JOIN books b ON a.id = -b.author_id
+    # ORDER BY a.id NULLS LAST, b.id NULLS LAST
+    # ```
     def list_nested_full_join(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_FULL_JOIN_SQL) do |__sqlc_rs|
@@ -1310,6 +2272,13 @@ module Example::Store
 
     LIST_NESTED_PRESENCE_SQL = "SELECT p.active, p.note, 17::integer AS marker\nFROM authors a LEFT JOIN presence_samples p ON p.active = false\nORDER BY a.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT p.active, p.note, 17::integer AS marker
+    # FROM authors a LEFT JOIN presence_samples p ON p.active = false
+    # ORDER BY a.id
+    # ```
     def list_nested_presence : Array(ListNestedPresenceRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
@@ -1318,6 +2287,13 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT p.active, p.note, 17::integer AS marker
+    # FROM authors a LEFT JOIN presence_samples p ON p.active = false
+    # ORDER BY a.id
+    # ```
     def list_nested_presence(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_PRESENCE_SQL) do |__sqlc_rs|
@@ -1329,6 +2305,43 @@ module Example::Store
 
     FIND_AUTHORS_BY_LIST_SQL = "SELECT id, name FROM authors\nWHERE name <> $1 AND id IN ($2)\n  AND (name IN ($3) OR id IN ($2))\n  AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */\nORDER BY id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE name <> $1 AND id IN ($2)
+    #   AND (name IN ($3) OR id IN ($2))
+    #   AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */
+    # ORDER BY id
+    # ```
+    def find_authors_by_list(params : FindAuthorsByListParams) : Array(FindAuthorsByListRow)
+      self.find_authors_by_list(excluded: params.excluded, ids: params.ids, names: params.names)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE name <> $1 AND id IN ($2)
+    #   AND (name IN ($3) OR id IN ($2))
+    #   AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */
+    # ORDER BY id
+    # ```
+    def find_authors_by_list(params : FindAuthorsByListParams, &) : Nil
+      self.find_authors_by_list(excluded: params.excluded, ids: params.ids, names: params.names) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE name <> $1 AND id IN ($2)
+    #   AND (name IN ($3) OR id IN ($2))
+    #   AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */
+    # ORDER BY id
+    # ```
     def find_authors_by_list(*, excluded : String, ids : Array(Int64), names : Array(String)) : Array(FindAuthorsByListRow)
       __crsql_dynamic_value_0 = excluded
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
@@ -1370,6 +2383,15 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors
+    # WHERE name <> $1 AND id IN ($2)
+    #   AND (name IN ($3) OR id IN ($2))
+    #   AND '$1' = '$1' AND $$literal $2$$ = $$literal $2$$ /* nested /* $3 */ $1 */
+    # ORDER BY id
+    # ```
     def find_authors_by_list(*, excluded : String, ids : Array(Int64), names : Array(String), &) : Nil
       __crsql_dynamic_value_0 = excluded
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
@@ -1414,6 +2436,20 @@ module Example::Store
 
     DELETE_AUTHORS_BY_LIST_SQL = "DELETE FROM authors WHERE id IN ($1) AND name <> $2"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # DELETE FROM authors WHERE id IN ($1) AND name <> $2
+    # ```
+    def delete_authors_by_list(params : DeleteAuthorsByListParams) : Int64
+      self.delete_authors_by_list(ids: params.ids, excluded: params.excluded)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # DELETE FROM authors WHERE id IN ($1) AND name <> $2
+    # ```
     def delete_authors_by_list(*, ids : Array(Int64), excluded : String) : Int64
       raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
       __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
@@ -1441,6 +2477,11 @@ module Example::Store
 
     BATCH_CREATE_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active
+    # ```
     def batch_create_authors(items : Enumerable(BatchCreateAuthorsParams)) : Array(AuthorsRow)
       __crsql_results = [] of AuthorsRow
       items.each do |__crsql_item|
@@ -1454,6 +2495,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active
+    # ```
     def batch_create_authors(items : Enumerable(BatchCreateAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1466,6 +2512,11 @@ module Example::Store
       nil
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active
+    # ```
     def batch_create_authors?(items : Enumerable(BatchCreateAuthorsParams)) : Array(AuthorsRow?)
       __crsql_results = [] of AuthorsRow?
       items.each do |__crsql_item|
@@ -1479,6 +2530,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio) VALUES ($1, $2) RETURNING id, name, bio, active
+    # ```
     def batch_create_authors?(items : Enumerable(BatchCreateAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1493,6 +2549,11 @@ module Example::Store
 
     BATCH_FIND_AUTHORS_SQL = "SELECT id, name FROM authors WHERE name = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def batch_find_authors(items : Enumerable(BatchFindAuthorsParams)) : Array(BatchFindAuthorsRow)
       __crsql_results = [] of BatchFindAuthorsRow
       items.each do |__crsql_item|
@@ -1506,6 +2567,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def batch_find_authors(items : Enumerable(BatchFindAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1518,6 +2584,11 @@ module Example::Store
       nil
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def batch_find_authors?(items : Enumerable(BatchFindAuthorsParams)) : Array(BatchFindAuthorsRow?)
       __crsql_results = [] of BatchFindAuthorsRow?
       items.each do |__crsql_item|
@@ -1531,6 +2602,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE name = $1
+    # ```
     def batch_find_authors?(items : Enumerable(BatchFindAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1545,6 +2621,11 @@ module Example::Store
 
     BATCH_LIST_AUTHORS_SQL = "SELECT id, name FROM authors WHERE id >= $1 ORDER BY id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE id >= $1 ORDER BY id
+    # ```
     def batch_list_authors(items : Enumerable(BatchListAuthorsParams)) : Array(Array(BatchListAuthorsRow))
       __crsql_results = [] of Array(BatchListAuthorsRow)
       items.each do |__crsql_item|
@@ -1558,6 +2639,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE id >= $1 ORDER BY id
+    # ```
     def batch_list_authors(items : Enumerable(BatchListAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1572,6 +2658,11 @@ module Example::Store
 
     BATCH_RENAME_AUTHORS_SQL = "UPDATE authors SET name = $1 WHERE id = $2"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    # ```
     def batch_rename_authors(items : Enumerable(BatchRenameAuthorsParams)) : Array(DB::ExecResult)
       __crsql_results = [] of DB::ExecResult
       items.each do |__crsql_item|
@@ -1583,6 +2674,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    # ```
     def batch_rename_authors(items : Enumerable(BatchRenameAuthorsParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1595,6 +2691,11 @@ module Example::Store
 
     BATCH_AUTHORS_BY_LIST_SQL = "SELECT id, name FROM authors WHERE id IN ($1) ORDER BY id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE id IN ($1) ORDER BY id
+    # ```
     def batch_authors_by_list(items : Enumerable(BatchAuthorsByListParams)) : Array(Array(BatchAuthorsByListRow))
       __crsql_results = [] of Array(BatchAuthorsByListRow)
       items.each do |__crsql_item|
@@ -1622,6 +2723,11 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, name FROM authors WHERE id IN ($1) ORDER BY id
+    # ```
     def batch_authors_by_list(items : Enumerable(BatchAuthorsByListParams), &) : Nil
       items.each do |__crsql_item|
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if __crsql_item.ids.empty?
@@ -1650,6 +2756,11 @@ module Example::Store
 
     COPY_AUTHORS_SQL = "INSERT INTO authors (name, bio) VALUES ($1, $2)"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio) VALUES ($1, $2)
+    # ```
     def copy_authors(items : Enumerable(CopyAuthorsParams)) : Int64
       __crsql_execute(transactional: true) do |__crsql_executor|
         __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
@@ -1674,6 +2785,13 @@ module Example::Store
 
     COPY_ARRAY_SAMPLES_SQL = "INSERT INTO array_samples (id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9, $10, $11)"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_samples (id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9, $10, $11)
+    # ```
     def copy_array_samples(items : Enumerable(CopyArraySamplesParams)) : Int64
       __crsql_execute(transactional: true) do |__crsql_executor|
         __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"array_samples\" (\"id\", \"matrix\", \"cube\", \"statuses\", \"uuids\", \"data\", \"payload\", \"amount\", \"duration\", \"moment\", \"enabled\") FROM STDIN")
@@ -1716,6 +2834,29 @@ module Example::Store
 
     GET_ARRAY_SAMPLE_SQL = "SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1
+    # ```
+    def get_array_sample(params : GetArraySampleParams) : ArraySamplesRow
+      self.get_array_sample(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1
+    # ```
+    def get_array_sample?(params : GetArraySampleParams) : ArraySamplesRow?
+      self.get_array_sample?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1
+    # ```
     def get_array_sample(*, id : Int64) : ArraySamplesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
@@ -1724,6 +2865,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled FROM array_samples WHERE id = $1
+    # ```
     def get_array_sample?(*, id : Int64) : ArraySamplesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_ARRAY_SAMPLE_SQL, id) do |__sqlc_rs|
@@ -1734,6 +2880,38 @@ module Example::Store
 
     SAVE_ARRAY_SAMPLE_SQL = "INSERT INTO array_samples (id, matrix, cube, statuses, uuids)\nVALUES ($1, $2, $3, $4, $5)\nON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids\nRETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_samples (id, matrix, cube, statuses, uuids)
+    # VALUES ($1, $2, $3, $4, $5)
+    # ON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids
+    # RETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled
+    # ```
+    def save_array_sample(params : SaveArraySampleParams) : ArraySamplesRow
+      self.save_array_sample(id: params.id, matrix: params.matrix, cube: params.cube, statuses: params.statuses, uuids: params.uuids)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_samples (id, matrix, cube, statuses, uuids)
+    # VALUES ($1, $2, $3, $4, $5)
+    # ON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids
+    # RETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled
+    # ```
+    def save_array_sample?(params : SaveArraySampleParams) : ArraySamplesRow?
+      self.save_array_sample?(id: params.id, matrix: params.matrix, cube: params.cube, statuses: params.statuses, uuids: params.uuids)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_samples (id, matrix, cube, statuses, uuids)
+    # VALUES ($1, $2, $3, $4, $5)
+    # ON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids
+    # RETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled
+    # ```
     def save_array_sample(*, id : Int64, matrix : Array(Array(Int32?))?, cube : Array(Array(Array(String?)))?, statuses : Array(Array(AuthorStatus?))?, uuids : Array(UUID?)?) : ArraySamplesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
@@ -1742,6 +2920,14 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO array_samples (id, matrix, cube, statuses, uuids)
+    # VALUES ($1, $2, $3, $4, $5)
+    # ON CONFLICT (id) DO UPDATE SET matrix = EXCLUDED.matrix, cube = EXCLUDED.cube, statuses = EXCLUDED.statuses, uuids = EXCLUDED.uuids
+    # RETURNING id, matrix, cube, statuses, uuids, data, payload, amount, duration, moment, enabled
+    # ```
     def save_array_sample?(*, id : Int64, matrix : Array(Array(Int32?))?, cube : Array(Array(Array(String?)))?, statuses : Array(Array(AuthorStatus?))?, uuids : Array(UUID?)?) : ArraySamplesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(SAVE_ARRAY_SAMPLE_SQL, id, matrix, cube, __crsql_enum_values(statuses), uuids) do |__sqlc_rs|
@@ -1752,6 +2938,12 @@ module Example::Store
 
     LIST_NESTED_ARRAY_SAMPLES_SQL = "SELECT a.id, a.name, a.bio, a.active, s.id, s.matrix, s.cube, s.statuses, s.uuids, s.data, s.payload, s.amount, s.duration, s.moment, s.enabled\nFROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, s.id, s.matrix, s.cube, s.statuses, s.uuids, s.data, s.payload, s.amount, s.duration, s.moment, s.enabled
+    # FROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id
+    # ```
     def list_nested_array_samples : Array(ListNestedArraySamplesRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
@@ -1760,6 +2952,12 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, s.id, s.matrix, s.cube, s.statuses, s.uuids, s.data, s.payload, s.amount, s.duration, s.moment, s.enabled
+    # FROM authors a LEFT JOIN array_samples s ON s.id = a.id ORDER BY a.id
+    # ```
     def list_nested_array_samples(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_ARRAY_SAMPLES_SQL) do |__sqlc_rs|
@@ -1771,6 +2969,47 @@ module Example::Store
 
     SAVE_COMMON_VALUE_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)\nON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,\n  zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,\n  binaries = EXCLUDED.binaries, durations = EXCLUDED.durations\nRETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9)
+    # ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,
+    #   zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,
+    #   binaries = EXCLUDED.binaries, durations = EXCLUDED.durations
+    # RETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations
+    # ```
+    def save_common_value(params : SaveCommonValueParams) : CommonValuesRow
+      self.save_common_value(id: params.id, clock: params.clock, zoned_clock: params.zoned_clock, clocks: params.clocks, zoned_clocks: params.zoned_clocks, documents: params.documents, binary_documents: params.binary_documents, binaries: params.binaries, durations: params.durations)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9)
+    # ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,
+    #   zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,
+    #   binaries = EXCLUDED.binaries, durations = EXCLUDED.durations
+    # RETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations
+    # ```
+    def save_common_value?(params : SaveCommonValueParams) : CommonValuesRow?
+      self.save_common_value?(id: params.id, clock: params.clock, zoned_clock: params.zoned_clock, clocks: params.clocks, zoned_clocks: params.zoned_clocks, documents: params.documents, binary_documents: params.binary_documents, binaries: params.binaries, durations: params.durations)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9)
+    # ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,
+    #   zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,
+    #   binaries = EXCLUDED.binaries, durations = EXCLUDED.durations
+    # RETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations
+    # ```
     def save_common_value(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
@@ -1779,6 +3018,17 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9)
+    # ON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,
+    #   zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,
+    #   binaries = EXCLUDED.binaries, durations = EXCLUDED.durations
+    # RETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations
+    # ```
     def save_common_value?(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
@@ -1789,6 +3039,29 @@ module Example::Store
 
     GET_COMMON_VALUE_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1
+    # ```
+    def get_common_value(params : GetCommonValueParams) : CommonValuesRow
+      self.get_common_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1
+    # ```
+    def get_common_value?(params : GetCommonValueParams) : CommonValuesRow?
+      self.get_common_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1
+    # ```
     def get_common_value(*, id : Int64) : CommonValuesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
@@ -1797,6 +3070,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1
+    # ```
     def get_common_value?(*, id : Int64) : CommonValuesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
@@ -1807,6 +3085,11 @@ module Example::Store
 
     LIST_COMMON_VALUES_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values ORDER BY id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values ORDER BY id
+    # ```
     def list_common_values : Array(CommonValuesRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
@@ -1815,6 +3098,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values ORDER BY id
+    # ```
     def list_common_values(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
@@ -1826,6 +3114,13 @@ module Example::Store
 
     COPY_COMMON_VALUES_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)
+    # VALUES ($1, $2, $3, $4, $5,
+    #         $6, $7, $8, $9)
+    # ```
     def copy_common_values(items : Enumerable(CopyCommonValuesParams)) : Int64
       __crsql_execute(transactional: true) do |__crsql_executor|
         __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"common_values\" (\"id\", \"clock\", \"zoned_clock\", \"clocks\", \"zoned_clocks\", \"documents\", \"binary_documents\", \"binaries\", \"durations\") FROM STDIN")
@@ -1864,6 +3159,11 @@ module Example::Store
 
     LIST_NESTED_COMMON_VALUES_SQL = "SELECT a.id, a.name, a.bio, a.active, c.id, c.clock, c.zoned_clock, c.clocks, c.zoned_clocks, c.documents, c.binary_documents, c.binaries, c.durations FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, c.id, c.clock, c.zoned_clock, c.clocks, c.zoned_clocks, c.documents, c.binary_documents, c.binaries, c.durations FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id
+    # ```
     def list_nested_common_values : Array(ListNestedCommonValuesRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
@@ -1872,6 +3172,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT a.id, a.name, a.bio, a.active, c.id, c.clock, c.zoned_clock, c.clocks, c.zoned_clocks, c.documents, c.binary_documents, c.binaries, c.durations FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id
+    # ```
     def list_nested_common_values(&) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
@@ -1883,6 +3188,29 @@ module Example::Store
 
     EXTRA_SCALAR_TYPES_SQL = "SELECT $1::xml AS document, $2::oid AS object_id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::xml AS document, $2::oid AS object_id
+    # ```
+    def extra_scalar_types(params : ExtraScalarTypesParams) : ExtraScalarTypesRow
+      self.extra_scalar_types(document: params.document, object_id_: params.object_id_)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::xml AS document, $2::oid AS object_id
+    # ```
+    def extra_scalar_types?(params : ExtraScalarTypesParams) : ExtraScalarTypesRow?
+      self.extra_scalar_types?(document: params.document, object_id_: params.object_id_)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::xml AS document, $2::oid AS object_id
+    # ```
     def extra_scalar_types(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
@@ -1891,6 +3219,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::xml AS document, $2::oid AS object_id
+    # ```
     def extra_scalar_types?(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
@@ -1901,6 +3234,11 @@ module Example::Store
 
     READ_STATEMENT_TIMEOUT_SQL = "SELECT current_setting('statement_timeout')::text AS configured_timeout, pg_backend_pid()::integer AS backend_id"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT current_setting('statement_timeout')::text AS configured_timeout, pg_backend_pid()::integer AS backend_id
+    # ```
     def read_statement_timeout : ReadStatementTimeoutRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(READ_STATEMENT_TIMEOUT_SQL) do |__sqlc_rs|
@@ -1909,6 +3247,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT current_setting('statement_timeout')::text AS configured_timeout, pg_backend_pid()::integer AS backend_id
+    # ```
     def read_statement_timeout? : ReadStatementTimeoutRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(READ_STATEMENT_TIMEOUT_SQL) do |__sqlc_rs|
@@ -1919,6 +3262,29 @@ module Example::Store
 
     WAIT_FOR_VALUE_SQL = "SELECT 1::integer AS value FROM pg_sleep($1::double precision)"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 1::integer AS value FROM pg_sleep($1::double precision)
+    # ```
+    def wait_for_value(params : WaitForValueParams) : WaitForValueRow
+      self.wait_for_value(seconds: params.seconds)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 1::integer AS value FROM pg_sleep($1::double precision)
+    # ```
+    def wait_for_value?(params : WaitForValueParams) : WaitForValueRow?
+      self.wait_for_value?(seconds: params.seconds)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 1::integer AS value FROM pg_sleep($1::double precision)
+    # ```
     def wait_for_value(*, seconds : Float64) : WaitForValueRow
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one(WAIT_FOR_VALUE_SQL, seconds) do |__sqlc_rs|
@@ -1927,6 +3293,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT 1::integer AS value FROM pg_sleep($1::double precision)
+    # ```
     def wait_for_value?(*, seconds : Float64) : WaitForValueRow?
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_one?(WAIT_FOR_VALUE_SQL, seconds) do |__sqlc_rs|
@@ -1937,6 +3308,31 @@ module Example::Store
 
     WAIT_FOR_VALUES_SQL = "SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i
+    # ```
+    def wait_for_values(params : WaitForValuesParams) : Array(WaitForValuesRow)
+      self.wait_for_values(seconds: params.seconds)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i
+    # ```
+    def wait_for_values(params : WaitForValuesParams, &) : Nil
+      self.wait_for_values(seconds: params.seconds) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i
+    # ```
     def wait_for_values(*, seconds : Float64) : Array(WaitForValuesRow)
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_all(WAIT_FOR_VALUES_SQL, seconds) do |__sqlc_rs|
@@ -1945,6 +3341,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT i::integer AS value FROM pg_sleep($1::double precision), generate_series(1, 3) AS i
+    # ```
     def wait_for_values(*, seconds : Float64, &) : Nil
       __crsql_execute do |__crsql_executor|
         __crsql_executor.query_each(WAIT_FOR_VALUES_SQL, seconds) do |__sqlc_rs|
@@ -1956,6 +3357,22 @@ module Example::Store
 
     RENAME_AUTHOR_AFTER_WAIT_SQL = "UPDATE authors SET name = $1 WHERE id = $2\n  AND (SELECT count(*) FROM pg_sleep($3::double precision)) = 1"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    #   AND (SELECT count(*) FROM pg_sleep($3::double precision)) = 1
+    # ```
+    def rename_author_after_wait(params : RenameAuthorAfterWaitParams) : Int64
+      self.rename_author_after_wait(name: params.name, id: params.id, seconds: params.seconds)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # UPDATE authors SET name = $1 WHERE id = $2
+    #   AND (SELECT count(*) FROM pg_sleep($3::double precision)) = 1
+    # ```
     def rename_author_after_wait(*, name : String, id : Int64, seconds : Float64) : Int64
       __crsql_execute do |__crsql_executor|
         __crsql_executor.exec(RENAME_AUTHOR_AFTER_WAIT_SQL, name, id, seconds).rows_affected
@@ -1964,6 +3381,13 @@ module Example::Store
 
     BATCH_CREATE_AUTHORS_AFTER_WAIT_SQL = "INSERT INTO authors (name, bio)\nSELECT $1::text, $2::text FROM pg_sleep($3::double precision)\nRETURNING id, name, bio, active"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # SELECT $1::text, $2::text FROM pg_sleep($3::double precision)
+    # RETURNING id, name, bio, active
+    # ```
     def batch_create_authors_after_wait(items : Enumerable(BatchCreateAuthorsAfterWaitParams)) : Array(AuthorsRow)
       __crsql_results = [] of AuthorsRow
       items.each do |__crsql_item|
@@ -1977,6 +3401,13 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # SELECT $1::text, $2::text FROM pg_sleep($3::double precision)
+    # RETURNING id, name, bio, active
+    # ```
     def batch_create_authors_after_wait(items : Enumerable(BatchCreateAuthorsAfterWaitParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -1989,6 +3420,13 @@ module Example::Store
       nil
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # SELECT $1::text, $2::text FROM pg_sleep($3::double precision)
+    # RETURNING id, name, bio, active
+    # ```
     def batch_create_authors_after_wait?(items : Enumerable(BatchCreateAuthorsAfterWaitParams)) : Array(AuthorsRow?)
       __crsql_results = [] of AuthorsRow?
       items.each do |__crsql_item|
@@ -2002,6 +3440,13 @@ module Example::Store
       __crsql_results
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # INSERT INTO authors (name, bio)
+    # SELECT $1::text, $2::text FROM pg_sleep($3::double precision)
+    # RETURNING id, name, bio, active
+    # ```
     def batch_create_authors_after_wait?(items : Enumerable(BatchCreateAuthorsAfterWaitParams), &) : Nil
       items.each do |__crsql_item|
         __crsql_result = __crsql_execute do |__crsql_executor|
@@ -2016,6 +3461,29 @@ module Example::Store
 
     TIMEOUT_PARAMETER_NAMES_SQL = "SELECT $1::integer AS setting_value, $2::text AS value"
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer AS setting_value, $2::text AS value
+    # ```
+    def timeout_parameter_names(params : TimeoutParameterNamesParams) : TimeoutParameterNamesRow
+      self.timeout_parameter_names(statement_timeout: params.statement_timeout, __crsql_executor: params.__crsql_executor)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer AS setting_value, $2::text AS value
+    # ```
+    def timeout_parameter_names?(params : TimeoutParameterNamesParams) : TimeoutParameterNamesRow?
+      self.timeout_parameter_names?(statement_timeout: params.statement_timeout, __crsql_executor: params.__crsql_executor)
+    end
+
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer AS setting_value, $2::text AS value
+    # ```
     def timeout_parameter_names(*, statement_timeout : Int32, __crsql_executor : String) : TimeoutParameterNamesRow
       __crsql_execute do |__crsql_executor_|
         __crsql_executor_.query_one(TIMEOUT_PARAMETER_NAMES_SQL, statement_timeout, __crsql_executor) do |__sqlc_rs|
@@ -2024,6 +3492,11 @@ module Example::Store
       end
     end
 
+    # Source: "query.sql"
+    #
+    # ```sql
+    # SELECT $1::integer AS setting_value, $2::text AS value
+    # ```
     def timeout_parameter_names?(*, statement_timeout : Int32, __crsql_executor : String) : TimeoutParameterNamesRow?
       __crsql_execute do |__crsql_executor_|
         __crsql_executor_.query_one?(TIMEOUT_PARAMETER_NAMES_SQL, statement_timeout, __crsql_executor) do |__sqlc_rs|

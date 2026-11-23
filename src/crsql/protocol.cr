@@ -65,6 +65,7 @@ module CrSQL::Protocol
     getter columns : Array(Column) = [] of Column
     getter params : Array(Parameter) = [] of Parameter
     getter filename : String = ""
+    getter comments : Array(String) = [] of String
     getter insert_into_table : Identifier?
   end
 
@@ -81,6 +82,8 @@ module CrSQL::Protocol
     @[JSON::Field(key: "module")]
     getter module_name : String = "DBQueries"
     getter emit_table_models : Bool = false
+    getter emit_params_struct : Bool = false
+    getter emit_sql_as_comment : Bool = false
     getter requires : Array(String) = [] of String
     getter overrides : Array(TypeOverride) = [] of TypeOverride
     getter rename : Hash(String, String) = {} of String => String
