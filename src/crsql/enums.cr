@@ -5,13 +5,13 @@ module CrSQL
     getter used = Set(String).new
     @definitions = {} of String => Definition
 
-    def initialize(catalog : Protocol::Catalog?)
+    def initialize(catalog : Protocol::Catalog?, naming : Naming = Naming.new({} of String => String))
       return unless catalog
       catalog.schemas.each do |schema|
         schema.enums.each do |definition|
           identity = "#{schema.name}.#{definition.name}"
           prefix = schema.name == catalog.default_schema ? "" : type_name(schema.name)
-          @definitions[identity] = Definition.new(identity, prefix + type_name(definition.name), definition.vals)
+          @definitions[identity] = Definition.new(identity, naming.type(prefix + type_name(definition.name)), definition.vals)
         end
       end
     end

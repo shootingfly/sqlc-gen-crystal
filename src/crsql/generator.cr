@@ -5,6 +5,8 @@ module CrSQL
 
     def initialize(@request : Protocol::Request)
       @options = @request.options
+      @naming = Naming.new(@options.rename)
+      @model_names = Set(String).new
       @mapper = TypeMapper.new(@options, @request.catalog)
       @emitted_tables = {} of String => String
       @embedded_readers = {} of String => String
@@ -17,6 +19,7 @@ module CrSQL
       end
       Names.validate_module(@options.module_name)
       @emitted_tables.clear
+      @model_names.clear
       @embedded_readers.clear
       @uses_copy = false
       @mapper = TypeMapper.new(@options, @request.catalog)
@@ -30,8 +33,9 @@ module CrSQL
           if RESERVED_METHODS.includes?(method_name) || !used.add?(method_name)
             raise Error.new("Query method #{method_name.inspect} is duplicated or reserved")
           end
-          if !used.add?("type:#{Names.constant(method_name)}Row")
-            raise Error.new("Query result type #{Names.constant(method_name)}Row is duplicated")
+          result_name = @naming.type("#{Names.constant(method_name)}Row")
+          if !used.add?("type:#{result_name}")
+            raise Error.new("Query result type #{result_name} is duplicated")
           end
           unless COMMANDS.includes?(query.cmd)
             raise Error.new("Unsupported query annotation #{query.cmd.inspect}")
@@ -45,7 +49,7 @@ module CrSQL
       reserved = used.select(&.starts_with?("type:")).map { |name| name.sub(/\Atype:/, "") }.to_set
       reserved.concat(@emitted_tables.keys)
       @request.queries.each do |query|
-        reserved << "#{Names.constant(Names.method_name(query.name))}Params" if batch?(query) || query.cmd == ":copyfrom"
+        reserved << @naming.type("#{Names.constant(Names.method_name(query.name))}Params") if batch?(query) || query.cmd == ":copyfrom"
       end
       reserved.concat(TypeMapper::TYPES.values.map { |name| name.split("::").first })
       reserved.concat(%w(Queries Array Enum Nil Object DB PG JSON UUID))
@@ -59,6 +63,7 @@ module CrSQL
         emit_array_reader(io) if @mapper.uses_arrays
         io << "module #{@options.module_name}\n"
         io << enums
+        io << RuntimeTypes::TIME if @mapper.uses_time
         io << "  def self.open(uri : String, &)\n"
         io << "    DB.open(uri) do |database|\n"
         io << "      yield Queries.new(database)\n    end\n  end\n\n"
@@ -79,6 +84,7 @@ module CrSQL
         emit_converters(io) if @mapper.uses_converters || !@mapper.enums.used.empty?
         emit_enum_array_decoder(io) if @mapper.uses_enum_arrays
         emit_array_decoder(io) if @mapper.uses_arrays
+        emit_array_bind(io) if @mapper.uses_array_bind
         emit_copy_helpers(io) if @uses_copy
         @embedded_readers.each_value { |reader| io << reader }
         io << queries.to_s
@@ -92,9 +98,9 @@ module CrSQL
       unless params.map(&.number) == (1..params.size).to_a
         raise Error.new("Parameter positions must be contiguous and unique, starting at 1")
       end
-      param_names = Names.unique(params.map(&.column.name), "arg")
+      param_names = @naming.fields(params.map(&.column.name), "arg")
       param_types = params.map { |param| parameter_type(param.column) }
-      fields = Names.unique(query.columns.map(&.name), "column")
+      fields = @naming.fields(query.columns.map(&.name), "column")
       types = query.columns.map do |column|
         raise Error.new("sqlc.slice is only supported in query parameters") if column.is_sqlc_slice
         column.embed_table ? embedded_type(column, models) : @mapper.map(column)
@@ -106,7 +112,7 @@ module CrSQL
         raise Error.new("Use :one or :many for statements with result columns")
       end
 
-      row_type = "#{Names.constant(method_name)}Row"
+      row_type = @naming.type("#{Names.constant(method_name)}Row")
       if returns_rows
         shared = shared_row(query)
         emit_model = true
@@ -136,8 +142,8 @@ module CrSQL
         end
       end.join(", ")
       if batch?(query) || query.cmd == ":copyfrom"
-        params_type = "#{Names.constant(method_name)}Params"
-        if @request.queries.any? { |other| "#{Names.constant(Names.method_name(other.name))}Row" == params_type } || @emitted_tables.has_key?(params_type)
+        params_type = @naming.type("#{Names.constant(method_name)}Params")
+        if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == params_type } || @emitted_tables.has_key?(params_type)
           raise Error.new("Parameter record #{params_type} conflicts with a result type")
         end
         emit_model(models, params_type, param_names, param_types)
@@ -401,6 +407,7 @@ module CrSQL
     end
 
     private def emit_model(io, name, fields, types)
+      raise Error.new("Result or parameter type #{name} is duplicated") unless @model_names.add?(name)
       io << "  struct #{name}\n"
       fields.zip(types).each { |field, type| io << "    getter #{field} : #{type}\n" }
       io << "\n    def initialize("
@@ -409,7 +416,7 @@ module CrSQL
     end
 
     private def register_table_model(name, identity) : Bool
-      if @request.queries.any? { |other| "#{Names.constant(Names.method_name(other.name))}Row" == name }
+      if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == name }
         raise Error.new("Table result type #{name} collides with a query result type")
       end
       if previous = @emitted_tables[name]?
@@ -424,7 +431,7 @@ module CrSQL
     private def table_model_name(schema, name)
       default_schema = @request.catalog.try(&.default_schema) || "public"
       prefix = schema == default_schema ? "" : table_constant(schema)
-      "#{prefix}#{table_constant(name)}Row"
+      @naming.type("#{prefix}#{table_constant(name)}Row")
     end
 
     private def table_constant(name)
@@ -448,7 +455,7 @@ module CrSQL
         raise Error.new("Cannot detect a missing embedded #{schema_name}.#{origin.name} row: the table needs a non-null column")
       end
       name = table_model_name(schema_name, origin.name)
-      fields = Names.unique(table.columns.map(&.name), "column")
+      fields = @naming.fields(table.columns.map(&.name), "column")
       context = Protocol::Identifier.new(origin.name, schema_name)
       types = table.columns.map { |field| @mapper.map(field, context) }
       if register_table_model(name, "#{schema_name}.#{origin.name}")
@@ -574,11 +581,96 @@ module CrSQL
             unless header.dim_info.all? { |info| info[:lbound] == 1 }
               raise ArgumentError.new("Expected array lower bound 1")
             end
-            input.rewind
-            PG::Decoders.decode_array(input, value.size, T)
+            return T.new if header.dimensions == 0
+            __crsql_array_elements(input, T, header.dim_info.map { |info| info[:dim] }, 0, header.oid)
+          end
+
+          private def __crsql_array_elements(input, type : Array(T).class, lengths, depth, oid) : Array(T) forall T
+            Array(T).new(lengths[depth]) { __crsql_array_elements(input, T, lengths, depth + 1, oid) }
+          end
+
+          private def __crsql_array_elements(input, type : T?.class, lengths, depth, oid) : T? forall T
+            size = input.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
+            return nil if size == -1
+            raise ArgumentError.new("Invalid array element length") if size < 0
+            __crsql_array_leaf(input, size, T, oid)
+          end
+
+          private def __crsql_array_leaf(input, size, type : T.class, oid) : T forall T
+            decoder = PG::Decoders.array_decoder(T)
+            raise ArgumentError.new("Unexpected array element type") unless decoder.oids.includes?(oid)
+            decoder.decode(input, size, oid)
+          end
+
+          private def __crsql_array_leaf(input, size, type : Bytes.class, oid) : Bytes
+            raise ArgumentError.new("Expected a binary array element") unless oid == 17
+            value = Bytes.new(size)
+            input.read_fully(value)
+            value
+          end
+
+          private def __crsql_array_leaf(input, size, type : JSON::Any.class, oid) : JSON::Any
+            raise ArgumentError.new("Expected a document array element") unless oid == 114 || oid == 3802
+            if oid == 3802
+              raise ArgumentError.new("Invalid binary document version") unless size > 0 && input.read_byte == 1
+              size -= 1
+            end
+            JSON.parse(input.read_string(size))
+          end
+
+          private def __crsql_array_leaf(input, size, type : PG::Interval.class, oid) : PG::Interval
+            raise ArgumentError.new("Invalid interval array element") unless oid == 1186 && size == 16
+            PG::Decoders::IntervalDecoder.new.decode(input, size, oid)
           end
 
       CRYSTAL
+      if @mapper.uses_time
+        io << <<-CRYSTAL
+            private def __crsql_array_leaf(input, size, type : TimeOfDay.class, oid) : TimeOfDay
+              raise ArgumentError.new("Invalid time array element") unless oid == 1083 && size == 8
+              value = Bytes.new(size)
+              input.read_fully(value)
+              TimeOfDay.from_db(value)
+            end
+
+            private def __crsql_array_leaf(input, size, type : TimeWithZone.class, oid) : TimeWithZone
+              raise ArgumentError.new("Invalid timetz array element") unless oid == 1266 && size == 12
+              value = Bytes.new(size)
+              input.read_fully(value)
+              TimeWithZone.from_db(value)
+            end
+
+        CRYSTAL
+      end
+    end
+
+    private def emit_array_bind(io)
+      io << <<-'CRYSTAL'
+          private def __crsql_array_bind(value : Nil)
+            nil
+          end
+
+          private def __crsql_array_bind(value : Array)
+            value.map { |item| __crsql_array_bind(item) }
+          end
+
+          private def __crsql_array_bind(value : JSON::Any)
+            value.to_json
+          end
+
+          private def __crsql_array_bind(value : PG::Interval)
+            "#{value.months} months #{value.days} days #{value.microseconds} microseconds"
+          end
+
+      CRYSTAL
+      if @mapper.uses_time
+        io << <<-CRYSTAL
+            private def __crsql_array_bind(value : TimeOfDay | TimeWithZone)
+              value.to_db
+            end
+
+        CRYSTAL
+      end
     end
 
     private def emit_array_reader(io)

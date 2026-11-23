@@ -17,6 +17,15 @@ describe CrSQL::TypeMapper do
     mapper.map(column("interval", true)).should eq("PG::Interval?")
   end
 
+  it "maps clock times without inventing dates and supports common array leaves" do
+    mapper.map(column("time")).should eq("TimeOfDay")
+    mapper.map(column("time with time zone", true)).should eq("TimeWithZone?")
+    mapper.map(column("bytea", false, true, 2)).should eq("Array(Array(Bytes?))")
+    mapper.map(column("jsonb", true, true, 1)).should eq("Array(JSON::Any?)?")
+    mapper.map(column("interval", false, true, 3)).should eq("Array(Array(Array(PG::Interval?)))")
+    mapper.bind(column("jsonb", true, true, 1), "items").should eq("__crsql_array_bind(items)")
+  end
+
   it "models array and element nullability separately" do
     mapper.map(column("int4", false, true, 1)).should eq("Array(Int32?)")
     mapper.map(column("int4", true, true, 1)).should eq("Array(Int32?)?")

@@ -162,7 +162,7 @@ plugins:
 
 这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
-插件选项包括 `module`、`emit_table_models`、`requires` 和 `overrides`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+插件选项包括 `module`、`emit_table_models`、`requires`、`overrides` 和 `rename`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 
 ## 数据库枚举与类型覆盖
 
@@ -189,9 +189,25 @@ options:
       converter: ::MyApp::UserIdConverter
 ```
 
-列级覆盖优先于类型级覆盖，空值由生成代码统一处理。转换器实现 `from_db` 和 `to_db`，分别负责读取和写入。未知数据库类型还需指定驱动实际读取的 `db_read_type`。
+列级覆盖优先于类型级覆盖，支持 `column: '*.id'` 匹配默认模式的编号列，`column: '*.*.id'` 跨模式匹配。更具体的列规则优先，同等具体程度的重叠规则报错。空值由生成代码统一处理。转换器实现 `from_db` 和 `to_db`，分别负责读取和写入。未知数据库类型还需指定驱动实际读取的 `db_read_type`。
 
 配置字段、数组规则、转换器完整示例及限制见 [数据库枚举与类型覆盖](docs/types.md)。
+
+## 字段与类型重命名
+
+```yaml
+options:
+  module: App::Store
+  emit_table_models: true
+  rename:
+    name: display_name
+    authors_row: Writer
+    author_status: PublicationStatus
+```
+
+上例将 `name` 字段和同名参数改为 `display_name`，共享表记录 `AuthorsRow` 改为 `Writer`，枚举 `AuthorStatus` 改为 `PublicationStatus`。大写目标的键使用默认生成类型的蛇形名称；普通字段和参数使用小写目标。表记录、查询结果、批量参数记录和嵌套结果会一致应用重命名，数据库表列和类型覆盖的物理来源保持原样。
+
+规则与冲突处理见 [字段与类型重命名](docs/naming.md)。
 
 ## 联表嵌套结果
 
@@ -228,7 +244,9 @@ end
 
 支持 PostgreSQL 的整数、浮点数、布尔、文本、二进制、日期与时间，以及 `uuid`、`json`、`jsonb`、`numeric`、`interval`。精确数值保留为 `PG::Numeric`，时间间隔为 `PG::Interval`。
 
-可空列使用 `T?`；数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。支持一至六维的已支持元素类型及枚举数组，包括 `uuid` 数组；二维整数数组生成 `Array(Array(Int32?))`。读取检查维数和下界，空数组仍可读取。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。时间类型统一映射为 `Time`，调用方应明确日期和时区语义。
+`time` 生成为 `TimeOfDay`，`timetz` 为 `TimeWithZone`，保留微秒、`24:00:00` 和秒级时区偏移。支持文档、二进制、时间间隔及这两种时刻类型的一至六维数组；另支持 `xml` 和 `oid` 标量。编解码位于生成代码中，不需要修改驱动或升级依赖。用法见 [常用类型与数组](docs/common-types.md)。
+
+可空列使用 `T?`；数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。支持一至六维的已支持元素类型及枚举数组，包括 `uuid` 数组；二维整数数组生成 `Array(Array(Int32?))`。读取检查维数和下界，空数组仍可读取。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。日期和时间戳仍映射为 `Time`，调用方应明确日期和时区语义。
 
 数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前仅支持 PostgreSQL；部分扩展类型及数组元素仍需转换器或显式类型转换。生成器不管理全局连接、自动关联加载或对象状态。
 
@@ -245,7 +263,7 @@ make check
 
 `make test` 包含单元测试及真实命令行的初始化、生成、格式化和错误处理测试；需要可用的 sqlc 和 Crystal 命令。
 
-数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values`、`typed_records`、`presence_samples` 和 `array_samples` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
+数据库测试必须使用专用测试库，会清空示例中的 `authors`、`books`、`array_values`、`document_values`、`typed_records`、`presence_samples`、`array_samples` 和 `common_values` 表。先将 [示例结构](examples/postgresql/schema.sql) 导入测试库，再运行：
 
 ```sh
 DATABASE_URL=postgres://localhost/crsql_test make integration
@@ -253,7 +271,7 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 
 数据库测试覆盖生成代码编译、查询类型、空值、行数检查、联表、数组、精确数值、连接释放、自动提交、异常回滚、显式回滚及嵌套保存点，也覆盖枚举标签、枚举数组、类型覆盖和读写转换器，以及嵌套记录的内连接、左/右/全外连接和自连接。生成示例纳入版本控制，持续集成重新生成并检查差异。
 
-新增覆盖动态列表重编号、批量行数检查、逐行读取的提前退出、导入失败回滚与连接复用、触发器影响行数，以及多维数组和唯一标识数组的读写。
+新增覆盖动态列表重编号、批量行数检查、逐行读取的提前退出、导入失败回滚与连接复用、触发器影响行数，以及多维数组、唯一标识数组、时刻及文档和二进制数组的读写。重命名示例验证共享记录、参数、批量导入、嵌套结果和类型覆盖通配符共同使用。
 
 验证环境：Crystal 1.22.3、sqlc 1.31.1、`crystal-pg` 0.31.0、`crystal-db` 0.15.0；本地 PostgreSQL 14，持续集成 PostgreSQL 16。
 

@@ -81,6 +81,83 @@ module Example::Store
     end
   end
 
+  struct TimeOfDay
+    getter microseconds : Int64
+
+    def initialize(hour : Int32, minute : Int32 = 0, second : Int32 = 0, microsecond : Int32 = 0)
+      unless (0..24).includes?(hour) && (0..59).includes?(minute) && (0..59).includes?(second) && (0..999999).includes?(microsecond)
+        raise ArgumentError.new("Invalid time of day")
+      end
+      @microseconds = ((hour.to_i64 * 60 + minute) * 60 + second) * 1_000_000 + microsecond
+      raise ArgumentError.new("Time of day exceeds 24:00:00") if @microseconds > 86_400_000_000_i64
+    end
+
+    private def initialize(@microseconds : Int64)
+      unless (0_i64..86_400_000_000_i64).includes?(@microseconds)
+        raise ArgumentError.new("Invalid time of day")
+      end
+    end
+
+    def self.from_microseconds(value : Int64) : self
+      new(value)
+    end
+
+    def self.from_db(value : Bytes) : self
+      raise ArgumentError.new("Invalid binary time length") unless value.size == 8
+      from_microseconds(IO::Memory.new(value).read_bytes(Int64, IO::ByteFormat::NetworkEndian))
+    end
+
+    def to_db : String
+      seconds, fraction = @microseconds.divmod(1_000_000)
+      hours, remainder = seconds.divmod(3600)
+      minutes, seconds = remainder.divmod(60)
+      value = "#{hours.to_s.rjust(2, '0')}:#{minutes.to_s.rjust(2, '0')}:#{seconds.to_s.rjust(2, '0')}"
+      fraction == 0 ? value : value + "." + fraction.to_s.rjust(6, '0')
+    end
+
+    def self.to_db(value : self) : String
+      value.to_db
+    end
+
+    def to_s(io : IO) : Nil
+      io << to_db
+    end
+  end
+
+  struct TimeWithZone
+    getter time : TimeOfDay
+    getter offset_seconds : Int32
+
+    def initialize(@time : TimeOfDay, @offset_seconds : Int32)
+      unless (-57599..57599).includes?(@offset_seconds)
+        raise ArgumentError.new("Time zone offset must be less than 16 hours")
+      end
+    end
+
+    def self.from_db(value : Bytes) : self
+      raise ArgumentError.new("Invalid binary timetz length") unless value.size == 12
+      input = IO::Memory.new(value)
+      time = TimeOfDay.from_microseconds(input.read_bytes(Int64, IO::ByteFormat::NetworkEndian))
+      west = input.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
+      raise ArgumentError.new("Invalid time zone offset") unless (-57599..57599).includes?(west)
+      new(time, -west)
+    end
+
+    def to_db : String
+      hours, remainder = @offset_seconds.abs.divmod(3600)
+      minutes, seconds = remainder.divmod(60)
+      "#{@time.to_db}#{@offset_seconds < 0 ? '-' : '+'}#{hours.to_s.rjust(2, '0')}:#{minutes.to_s.rjust(2, '0')}:#{seconds.to_s.rjust(2, '0')}"
+    end
+
+    def self.to_db(value : self) : String
+      value.to_db
+    end
+
+    def to_s(io : IO) : Nil
+      io << to_db
+    end
+  end
+
   def self.open(uri : String, &)
     DB.open(uri) do |database|
       yield Queries.new(database)
@@ -392,6 +469,52 @@ module Example::Store
     end
   end
 
+  struct CommonValuesRow
+    getter id : Int64
+    getter clock : TimeOfDay
+    getter zoned_clock : TimeWithZone?
+    getter clocks : Array(Array(TimeOfDay?))?
+    getter zoned_clocks : Array(TimeWithZone?)?
+    getter documents : Array(JSON::Any?)?
+    getter binary_documents : Array(Array(JSON::Any?))?
+    getter binaries : Array(Bytes?)?
+    getter durations : Array(Array(PG::Interval?))?
+
+    def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
+    end
+  end
+
+  struct CopyCommonValuesParams
+    getter id : Int64
+    getter clock : TimeOfDay
+    getter zoned_clock : TimeWithZone?
+    getter clocks : Array(Array(TimeOfDay?))?
+    getter zoned_clocks : Array(TimeWithZone?)?
+    getter documents : Array(JSON::Any?)?
+    getter binary_documents : Array(Array(JSON::Any?))?
+    getter binaries : Array(Bytes?)?
+    getter durations : Array(Array(PG::Interval?))?
+
+    def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
+    end
+  end
+
+  struct ListNestedCommonValuesRow
+    getter authors : AuthorsRow?
+    getter common_values : CommonValuesRow?
+
+    def initialize(@authors : AuthorsRow?, @common_values : CommonValuesRow?)
+    end
+  end
+
+  struct ExtraScalarTypesRow
+    getter document : String
+    getter object_id_ : UInt32
+
+    def initialize(@document : String, @object_id_ : UInt32)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -492,8 +615,80 @@ module Example::Store
       unless header.dim_info.all? { |info| info[:lbound] == 1 }
         raise ArgumentError.new("Expected array lower bound 1")
       end
-      input.rewind
-      PG::Decoders.decode_array(input, value.size, T)
+      return T.new if header.dimensions == 0
+      __crsql_array_elements(input, T, header.dim_info.map { |info| info[:dim] }, 0, header.oid)
+    end
+
+    private def __crsql_array_elements(input, type : Array(T).class, lengths, depth, oid) : Array(T) forall T
+      Array(T).new(lengths[depth]) { __crsql_array_elements(input, T, lengths, depth + 1, oid) }
+    end
+
+    private def __crsql_array_elements(input, type : T?.class, lengths, depth, oid) : T? forall T
+      size = input.read_bytes(Int32, IO::ByteFormat::NetworkEndian)
+      return nil if size == -1
+      raise ArgumentError.new("Invalid array element length") if size < 0
+      __crsql_array_leaf(input, size, T, oid)
+    end
+
+    private def __crsql_array_leaf(input, size, type : T.class, oid) : T forall T
+      decoder = PG::Decoders.array_decoder(T)
+      raise ArgumentError.new("Unexpected array element type") unless decoder.oids.includes?(oid)
+      decoder.decode(input, size, oid)
+    end
+
+    private def __crsql_array_leaf(input, size, type : Bytes.class, oid) : Bytes
+      raise ArgumentError.new("Expected a binary array element") unless oid == 17
+      value = Bytes.new(size)
+      input.read_fully(value)
+      value
+    end
+
+    private def __crsql_array_leaf(input, size, type : JSON::Any.class, oid) : JSON::Any
+      raise ArgumentError.new("Expected a document array element") unless oid == 114 || oid == 3802
+      if oid == 3802
+        raise ArgumentError.new("Invalid binary document version") unless size > 0 && input.read_byte == 1
+        size -= 1
+      end
+      JSON.parse(input.read_string(size))
+    end
+
+    private def __crsql_array_leaf(input, size, type : PG::Interval.class, oid) : PG::Interval
+      raise ArgumentError.new("Invalid interval array element") unless oid == 1186 && size == 16
+      PG::Decoders::IntervalDecoder.new.decode(input, size, oid)
+    end
+
+    private def __crsql_array_leaf(input, size, type : TimeOfDay.class, oid) : TimeOfDay
+      raise ArgumentError.new("Invalid time array element") unless oid == 1083 && size == 8
+      value = Bytes.new(size)
+      input.read_fully(value)
+      TimeOfDay.from_db(value)
+    end
+
+    private def __crsql_array_leaf(input, size, type : TimeWithZone.class, oid) : TimeWithZone
+      raise ArgumentError.new("Invalid timetz array element") unless oid == 1266 && size == 12
+      value = Bytes.new(size)
+      input.read_fully(value)
+      TimeWithZone.from_db(value)
+    end
+
+    private def __crsql_array_bind(value : Nil)
+      nil
+    end
+
+    private def __crsql_array_bind(value : Array)
+      value.map { |item| __crsql_array_bind(item) }
+    end
+
+    private def __crsql_array_bind(value : JSON::Any)
+      value.to_json
+    end
+
+    private def __crsql_array_bind(value : PG::Interval)
+      "#{value.months} months #{value.days} days #{value.microseconds} microseconds"
+    end
+
+    private def __crsql_array_bind(value : TimeOfDay | TimeWithZone)
+      value.to_db
     end
 
     private def __crsql_copy_field(io : IO, value : Nil)
@@ -610,6 +805,23 @@ module Example::Store
         raise DB::Error.new("Unexpected null presence column in embedded public.array_samples")
       end
       ArraySamplesRow.new(__value_0.not_nil!, __crsql_array(__value_1, Array(Array(Int32?)), 2, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_2, Array(Array(Array(String?))), 3, rs.statement.connection.as(PG::Connection)), __crsql_enum_array(__value_3, Array(Array(AuthorStatus?)), 2), __crsql_array(__value_4, Array(UUID?), 1, rs.statement.connection.as(PG::Connection)), __value_5, __value_6, __value_7, __value_8, __value_9, __value_10)
+    end
+
+    private def __crsql_read_common_values_row(rs : DB::ResultSet) : CommonValuesRow?
+      __value_0 = rs.read(Int64?)
+      __value_1 = rs.read(Bytes?)
+      __value_2 = rs.read(Bytes?)
+      __value_3 = rs.as(PG::ResultSet).__crsql_read_array
+      __value_4 = rs.as(PG::ResultSet).__crsql_read_array
+      __value_5 = rs.as(PG::ResultSet).__crsql_read_array
+      __value_6 = rs.as(PG::ResultSet).__crsql_read_array
+      __value_7 = rs.as(PG::ResultSet).__crsql_read_array
+      __value_8 = rs.as(PG::ResultSet).__crsql_read_array
+      if __value_0.nil?
+        return nil if __value_0.nil? && __value_1.nil? && __value_2.nil? && __value_3.nil? && __value_4.nil? && __value_5.nil? && __value_6.nil? && __value_7.nil? && __value_8.nil?
+        raise DB::Error.new("Unexpected null presence column in embedded public.common_values")
+      end
+      CommonValuesRow.new(__value_0.not_nil!, TimeOfDay.from_db(__value_1.not_nil!), __crsql_from_db(__value_2, TimeWithZone), __crsql_array(__value_3, Array(Array(TimeOfDay?)), 2, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_4, Array(TimeWithZone?), 1, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_5, Array(JSON::Any?), 1, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_6, Array(Array(JSON::Any?)), 2, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_7, Array(Bytes?), 1, rs.statement.connection.as(PG::Connection)), __crsql_array(__value_8, Array(Array(PG::Interval?)), 2, rs.statement.connection.as(PG::Connection)))
     end
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio)\nVALUES ($1, $2)\nRETURNING id, name, bio, active"
@@ -1325,6 +1537,115 @@ module Example::Store
         yield ListNestedArraySamplesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_array_samples_row(__sqlc_rs))
       end
       nil
+    end
+
+    SAVE_COMMON_VALUE_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)\nON CONFLICT (id) DO UPDATE SET clock = EXCLUDED.clock, zoned_clock = EXCLUDED.zoned_clock, clocks = EXCLUDED.clocks,\n  zoned_clocks = EXCLUDED.zoned_clocks, documents = EXCLUDED.documents, binary_documents = EXCLUDED.binary_documents,\n  binaries = EXCLUDED.binaries, durations = EXCLUDED.durations\nRETURNING id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations"
+
+    def save_common_value(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow
+      @db.query_one(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
+        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+    end
+
+    def save_common_value?(*, id : Int64, clock : TimeOfDay, zoned_clock : TimeWithZone?, clocks : Array(Array(TimeOfDay?))?, zoned_clocks : Array(TimeWithZone?)?, documents : Array(JSON::Any?)?, binary_documents : Array(Array(JSON::Any?))?, binaries : Array(Bytes?)?, durations : Array(Array(PG::Interval?))?) : CommonValuesRow?
+      @db.query_one?(SAVE_COMMON_VALUE_SQL, id, TimeOfDay.to_db(clock), __crsql_to_db(zoned_clock, TimeWithZone), __crsql_array_bind(clocks), __crsql_array_bind(zoned_clocks), __crsql_array_bind(documents), __crsql_array_bind(binary_documents), binaries, __crsql_array_bind(durations)) do |__sqlc_rs|
+        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+    end
+
+    GET_COMMON_VALUE_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values WHERE id = $1"
+
+    def get_common_value(*, id : Int64) : CommonValuesRow
+      @db.query_one(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
+        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+    end
+
+    def get_common_value?(*, id : Int64) : CommonValuesRow?
+      @db.query_one?(GET_COMMON_VALUE_SQL, id) do |__sqlc_rs|
+        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+    end
+
+    LIST_COMMON_VALUES_SQL = "SELECT id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations FROM common_values ORDER BY id"
+
+    def list_common_values : Array(CommonValuesRow)
+      @db.query_all(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
+        CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+    end
+
+    def list_common_values(&) : Nil
+      @db.query_each(LIST_COMMON_VALUES_SQL) do |__sqlc_rs|
+        yield CommonValuesRow.new(__sqlc_rs.read(Int64), TimeOfDay.from_db(__sqlc_rs.read(Bytes)), __crsql_from_db(__sqlc_rs.read(Bytes?), TimeWithZone), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(TimeOfDay?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(TimeWithZone?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(JSON::Any?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(JSON::Any?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Bytes?), 1, __sqlc_rs.statement.connection.as(PG::Connection)), __crsql_array(__sqlc_rs.as(PG::ResultSet).__crsql_read_array, Array(Array(PG::Interval?)), 2, __sqlc_rs.statement.connection.as(PG::Connection)))
+      end
+      nil
+    end
+
+    COPY_COMMON_VALUES_SQL = "INSERT INTO common_values (id, clock, zoned_clock, clocks, zoned_clocks, documents, binary_documents, binaries, durations)\nVALUES ($1, $2, $3, $4, $5,\n        $6, $7, $8, $9)"
+
+    def copy_common_values(items : Enumerable(CopyCommonValuesParams)) : Int64
+      __crsql_context = @transaction || @db
+      __crsql_context.transaction do |__crsql_tx|
+        __crsql_writer = __crsql_tx.connection.as(PG::Connection).exec_copy("COPY \"public\".\"common_values\" (\"id\", \"clock\", \"zoned_clock\", \"clocks\", \"zoned_clocks\", \"documents\", \"binary_documents\", \"binaries\", \"durations\") FROM STDIN")
+        begin
+          items.each do |__crsql_item|
+            __crsql_line = String.build do |__crsql_io|
+              __crsql_copy_field(__crsql_io, __crsql_item.id)
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, TimeOfDay.to_db(__crsql_item.clock))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.zoned_clock, TimeWithZone))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.clocks))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.zoned_clocks))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.documents))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.binary_documents))
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_item.binaries)
+              __crsql_io << '\t'
+              __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.durations))
+              __crsql_io << '\n'
+            end
+            __crsql_writer << __crsql_line
+          end
+          __crsql_writer.__crsql_finish
+        ensure
+          __crsql_writer.close
+        end
+      end || 0_i64
+    end
+
+    LIST_NESTED_COMMON_VALUES_SQL = "SELECT a.id, a.name, a.bio, a.active, c.id, c.clock, c.zoned_clock, c.clocks, c.zoned_clocks, c.documents, c.binary_documents, c.binaries, c.durations FROM authors a LEFT JOIN common_values c ON c.id = a.id ORDER BY a.id"
+
+    def list_nested_common_values : Array(ListNestedCommonValuesRow)
+      @db.query_all(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
+        ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+      end
+    end
+
+    def list_nested_common_values(&) : Nil
+      @db.query_each(LIST_NESTED_COMMON_VALUES_SQL) do |__sqlc_rs|
+        yield ListNestedCommonValuesRow.new(__crsql_read_authors_row(__sqlc_rs), __crsql_read_common_values_row(__sqlc_rs))
+      end
+      nil
+    end
+
+    EXTRA_SCALAR_TYPES_SQL = "SELECT $1::xml AS document, $2::oid AS object_id"
+
+    def extra_scalar_types(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow
+      @db.query_one(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
+        ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+      end
+    end
+
+    def extra_scalar_types?(*, document : String, object_id_ : UInt32) : ExtraScalarTypesRow?
+      @db.query_one?(EXTRA_SCALAR_TYPES_SQL, document, object_id_) do |__sqlc_rs|
+        ExtraScalarTypesRow.new(__sqlc_rs.read(String), __sqlc_rs.read(UInt32))
+      end
     end
   end
 end

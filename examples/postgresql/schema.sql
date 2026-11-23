@@ -105,3 +105,25 @@ COMMENT ON COLUMN array_samples.amount IS '金额';
 COMMENT ON COLUMN array_samples.duration IS '时间间隔';
 COMMENT ON COLUMN array_samples.moment IS '发生时间';
 COMMENT ON COLUMN array_samples.enabled IS '启用状态';
+
+CREATE TABLE common_values (
+  id bigint PRIMARY KEY,
+  clock time NOT NULL,
+  zoned_clock timetz,
+  clocks time[][],
+  zoned_clocks timetz[],
+  documents json[],
+  binary_documents jsonb[][],
+  binaries bytea[],
+  durations interval[][]
+);
+
+COMMENT ON TABLE common_values IS '常用类型样本表';
+COMMENT ON COLUMN common_values.clock IS '时刻';
+COMMENT ON COLUMN common_values.zoned_clock IS '偏移时刻';
+COMMENT ON COLUMN common_values.clocks IS '时刻矩阵';
+COMMENT ON COLUMN common_values.zoned_clocks IS '偏移时刻列表';
+COMMENT ON COLUMN common_values.documents IS '文档列表';
+COMMENT ON COLUMN common_values.binary_documents IS '文档矩阵';
+COMMENT ON COLUMN common_values.binaries IS '二进制列表';
+COMMENT ON COLUMN common_values.durations IS '时间间隔矩阵';
