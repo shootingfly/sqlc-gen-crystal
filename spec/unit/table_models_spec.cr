@@ -51,4 +51,19 @@ describe "optional table result models" do
     request["queries"][1].as_h["name"] = JSON::Any.new("Users")
     expect_raises(CrSQL::Error, /collides with a query result type/) { generated_source(request.to_json) }
   end
+
+  it "does not share a table model when matching target types use different wire types or converters" do
+    request = table_model_request
+    request.as_h["plugin_options"] = JSON::Any.new(Base64.strict_encode({
+      emit_table_models: true,
+      overrides:         [
+        {db_type: "int8", crystal_type: "Domain::Id", converter: "Domain::WideId"},
+        {db_type: "int4", crystal_type: "Domain::Id", converter: "Domain::NarrowId"},
+      ],
+    }.to_json))
+    request["queries"][1]["columns"][0]["type"].as_h["name"] = JSON::Any.new("int4")
+    source = generated_source(request.to_json)
+    source.should contain("struct UsersRow")
+    source.should contain("struct GetUserRow")
+  end
 end

@@ -3,6 +3,7 @@ require "base64"
 require "set"
 require "./crsql/protocol"
 require "./crsql/names"
+require "./crsql/enums"
 require "./crsql/type_mapper"
 require "./crsql/generator"
 

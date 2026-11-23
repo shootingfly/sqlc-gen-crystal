@@ -14,3 +14,40 @@ sql:
         options:
           module: Example::Store
           emit_table_models: true
+  - engine: postgresql
+    schema: examples/postgresql/schema.sql
+    queries: examples/postgresql/typed_queries.sql
+    codegen:
+      - plugin: crystal
+        out: examples/postgresql/generated/typed
+        options:
+          module: Example::TypedStore
+          emit_table_models: true
+          requires:
+            - ../../types
+          overrides:
+            - db_type: pg_catalog.int8
+              crystal_type: ::Example::Identifier
+              converter: ::Example::IdentifierConverter
+            - column: typed_records.id
+              crystal_type: ::Example::RecordId
+              converter: ::Example::RecordIdConverter
+            - column: public.typed_records.external_id
+              crystal_type: ::Example::ExternalId
+              converter: ::Example::ExternalIdConverter
+            - column: typed_records.raw_status
+              crystal_type: String
+            - db_type: numeric
+              crystal_type: ::Example::DecimalValue
+              converter: ::Example::DecimalConverter
+            - db_type: jsonb
+              crystal_type: ::Example::Document
+              converter: ::Example::DocumentConverter
+            - db_type: int4
+              array: true
+              crystal_type: ::Example::NumberList
+              converter: ::Example::NumberListConverter
+            - db_type: public.email_address
+              crystal_type: ::Example::Email
+              db_read_type: String
+              converter: ::Example::EmailConverter

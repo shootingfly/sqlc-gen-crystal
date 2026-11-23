@@ -17,39 +17,213 @@ module CrSQL
       "interval" => "PG::Interval",
     }
 
-    def map(column : Protocol::Column) : String
-      if column.embed_table
-        raise Error.new("sqlc.embed is not supported yet; select explicit columns with aliases")
-      end
-      if column.is_sqlc_slice
-        raise Error.new("sqlc.slice is not supported; use PostgreSQL ANY with a typed array")
-      end
-      if column.array_dims > 1
-        raise Error.new("Multidimensional arrays are not supported yet")
-      end
-      schema = column.type.schema
-      if !schema.empty? && schema != "pg_catalog"
-        raise Error.new("Unsupported database type #{schema}.#{column.type.name}; cast it to a supported PostgreSQL type")
-      end
-      name = column.type.name.sub(/\Apg_catalog\./, "")
-      type = TYPES[name]? || raise Error.new("Unsupported database type #{column.type.name.inspect}; add an explicit cast")
-      if column.is_array
-        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Time PG::Numeric).includes?(type)
-          raise Error.new("Unsupported array element type #{column.type.name.inspect}")
+    ALIASES = {
+      "smallint" => "int2", "integer" => "int4", "int" => "int4", "bigint" => "int8",
+      "serial" => "int4", "serial4" => "int4", "serial8" => "int8", "bigserial" => "int8",
+      "real" => "float4", "double precision" => "float8", "boolean" => "bool",
+      "character" => "bpchar", "character varying" => "varchar", "decimal" => "numeric",
+    }
+
+    record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
+    getter enums : Enums
+    getter uses_converters = false
+    getter uses_enum_arrays = false
+    @default_schema : String
+    @overrides : Array(Protocol::TypeOverride)
+
+    def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil)
+      @default_schema = catalog.try(&.default_schema) || "public"
+      @enums = Enums.new(catalog)
+      @overrides = options.overrides
+      validate_overrides
+    end
+
+    def map(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
+      nullable(resolve(column, table).type, column)
+    end
+
+    def read(column : Protocol::Column, result_set : String) : String
+      mapping = resolve(column)
+      value = "#{result_set}.read(#{nullable(mapping.read_type, column)})"
+      if converter = mapping.converter
+        @uses_converters = true
+        column.not_null ? "#{converter}.from_db(#{value})" : "__crsql_from_db(#{value}, #{converter})"
+      elsif enum_name = mapping.enum_name
+        if mapping.array
+          @uses_enum_arrays = true
+          "__crsql_enum_array(#{value}, #{enum_name})"
+        else
+          column.not_null ? "#{enum_name}.from_db(#{value})" : "__crsql_from_db(#{value}, #{enum_name})"
         end
-        # PostgreSQL permits null elements even in a non-null array column.
-        type = "Array(#{type}?)"
+      else
+        value
       end
-      column.not_null ? type : "#{type}?"
     end
 
     def bind(column : Protocol::Column, name : String) : String
-      case column.type.name.sub(/\Apg_catalog\./, "")
-      when "json", "jsonb"
-        column.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
+      mapping = resolve(column)
+      if converter = mapping.converter
+        @uses_converters = true
+        column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
+      elsif mapping.enum_name
+        if mapping.array
+          column.not_null ? "#{name}.map(&.try(&.to_db))" : "#{name}.try(&.map(&.try(&.to_db)))"
+        else
+          column.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
+        end
       else
-        name
+        case canonical_type(column.type)
+        when "pg_catalog.json", "pg_catalog.jsonb"
+          column.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
+        else
+          name
+        end
       end
+    end
+
+    def resolve(column : Protocol::Column, table : Protocol::Identifier? = nil) : Resolution
+      validate_column(column)
+      if rule = override_for(column, table)
+        read_type = rule.db_read_type || wire_type(column)
+        if rule.converter.nil? && rule.crystal_type != read_type
+          raise Error.new("Override #{rule.crystal_type} needs a converter: the driver reads #{read_type}")
+        end
+        return Resolution.new(rule.crystal_type, read_type, rule.converter)
+      end
+      if definition = @enums.find(canonical_type(column.type))
+        @enums.use(definition)
+        return Resolution.new(column.is_array ? "Array(#{definition.name}?)" : definition.name,
+          column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
+      end
+      type = wire_type(column)
+      Resolution.new(type, type)
+    end
+
+    private def nullable(type, column)
+      column.not_null ? type : "#{type}?"
+    end
+
+    private def wire_type(column)
+      identity = canonical_type(column.type)
+      if @enums.find(identity)
+        return column.is_array ? "Bytes" : "String"
+      end
+      unless identity.starts_with?("pg_catalog.")
+        raise Error.new("Unsupported database type #{identity}; configure db_read_type and a converter or add an explicit cast")
+      end
+      name = identity.sub(/\Apg_catalog\./, "")
+      type = TYPES[name]? || raise Error.new("Unsupported database type #{column.type.name.inspect}; add an explicit cast")
+      if column.is_array
+        unless %w(Int16 Int32 Int64 Float32 Float64 Bool String Time PG::Numeric).includes?(type)
+          raise Error.new("Unsupported array element type #{column.type.name.inspect}; configure db_read_type and a converter")
+        end
+        type = "Array(#{type}?)"
+      end
+      type
+    end
+
+    private def validate_column(column)
+      raise Error.new("sqlc.embed is not supported yet; select explicit columns with aliases") if column.embed_table
+      raise Error.new("sqlc.slice is not supported; use PostgreSQL ANY with a typed array") if column.is_sqlc_slice
+      raise Error.new("Multidimensional arrays are not supported yet") if column.array_dims > 1
+    end
+
+    private def canonical_type(identifier : Protocol::Identifier) : String
+      if identifier.schema.empty?
+        canonical_type(identifier.name)
+      else
+        name = identifier.name
+        name = name[(identifier.schema.size + 1)..] if name.starts_with?("#{identifier.schema}.")
+        canonical_type("#{identifier.schema}.#{name}")
+      end
+    end
+
+    private def canonical_type(value : String) : String
+      parts = value.split('.')
+      name = parts.last
+      schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) ? "pg_catalog" : @default_schema)
+      name = ALIASES[name]? || name if schema == "pg_catalog"
+      "#{schema}.#{name}"
+    end
+
+    private def column_identity(column, table = nil)
+      origin = column.table || table
+      return nil unless origin
+      name = column.original_name.empty? ? column.name : column.original_name
+      "#{origin.schema.empty? ? @default_schema : origin.schema}.#{origin.name}.#{name}"
+    end
+
+    private def selector(rule)
+      if value = rule.column
+        parts = value.split('.')
+        parts.size == 2 ? "#{@default_schema}.#{value}" : value
+      else
+        canonical_type(rule.db_type.not_nil!)
+      end
+    end
+
+    private def override_for(column, table)
+      matches = @overrides.select do |rule|
+        rule.array == column.is_array && (rule.nullable.nil? || rule.nullable == !column.not_null) &&
+          (rule.column ? selector(rule) == column_identity(column, table) : selector(rule) == canonical_type(column.type))
+      end
+      matches.find(&.column) || matches.first?
+    end
+
+    private def validate_overrides
+      @overrides.each_with_index do |rule, index|
+        if rule.db_type.nil? == rule.column.nil?
+          raise Error.new("Override #{index + 1} must set exactly one of db_type or column")
+        end
+        value = rule.column || rule.db_type.not_nil!
+        parts = value.split('.')
+        allowed = rule.column ? (2..3) : (1..2)
+        unless allowed.includes?(parts.size) && parts.all? { |part| !part.empty? }
+          raise Error.new("Invalid override selector #{value.inspect}")
+        end
+        validate_type(rule.crystal_type)
+        rule.db_read_type.try { |type| validate_type(type) }
+        if converter = rule.converter
+          unless converter.matches?(/\A(?:::)?[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*\z/)
+            raise Error.new("Invalid converter constant #{converter.inspect}")
+          end
+        end
+        @overrides[0...index].each do |other|
+          if !!rule.column == !!other.column && selector(rule) == selector(other) && rule.array == other.array &&
+             (rule.nullable.nil? || other.nullable.nil? || rule.nullable == other.nullable)
+            raise Error.new("Ambiguous overrides for #{value}")
+          end
+        end
+      end
+    end
+
+    private def validate_type(type : String)
+      # Restrict configuration to type syntax, never arbitrary Crystal expressions.
+      token = /(?:::)?[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*|[(),?]/
+      tokens = type.scan(token).map(&.[0])
+      unless tokens.join == type.gsub(/\s+/, "") && !tokens.empty? && !tokens.last.ends_with?('?')
+        raise Error.new("Invalid Crystal type #{type.inspect}; outer nullability is inferred")
+      end
+      index = consume_type(tokens, 0)
+      raise Error.new("Invalid Crystal type #{type.inspect}") unless index == tokens.size
+    end
+
+    private def consume_type(tokens, index) : Int32
+      unless token = tokens[index]?
+        raise Error.new("Incomplete Crystal type")
+      end
+      raise Error.new("Invalid Crystal type near #{token.inspect}") unless token[0].ascii_letter? || token.starts_with?("::")
+      index += 1
+      if tokens[index]? == "("
+        index = consume_type(tokens, index + 1)
+        while tokens[index]? == ","
+          index = consume_type(tokens, index + 1)
+        end
+        raise Error.new("Unbalanced Crystal type") unless tokens[index]? == ")"
+        index += 1
+      end
+      index += 1 if tokens[index]? == "?"
+      index
     end
   end
 end

@@ -30,6 +30,14 @@ module CrSQL::Protocol
     include JSON::Serializable
     getter name : String
     getter tables : Array(Table) = [] of Table
+    getter enums : Array(EnumDefinition) = [] of EnumDefinition
+  end
+
+  struct EnumDefinition
+    include JSON::Serializable
+
+    getter name : String
+    getter vals : Array(String) = [] of String
   end
 
   struct Catalog
@@ -69,6 +77,21 @@ module CrSQL::Protocol
     @[JSON::Field(key: "module")]
     getter module_name : String = "DBQueries"
     getter emit_table_models : Bool = false
+    getter requires : Array(String) = [] of String
+    getter overrides : Array(TypeOverride) = [] of TypeOverride
+  end
+
+  struct TypeOverride
+    include JSON::Serializable
+    include JSON::Serializable::Strict
+
+    getter db_type : String?
+    getter column : String?
+    getter crystal_type : String
+    getter db_read_type : String?
+    getter converter : String?
+    getter nullable : Bool?
+    getter array : Bool = false
   end
 
   struct Request
