@@ -21,12 +21,14 @@ module CrSQL::Protocol
     getter embed_table : Identifier?
     getter table : Identifier?
     getter original_name : String = ""
+    getter comment : String = ""
   end
 
   struct Table
     include JSON::Serializable
     getter rel : Identifier
     getter columns : Array(Column) = [] of Column
+    getter comment : String = ""
   end
 
   struct Schema
@@ -41,6 +43,7 @@ module CrSQL::Protocol
 
     getter name : String
     getter vals : Array(String) = [] of String
+    getter comment : String = ""
   end
 
   struct Catalog

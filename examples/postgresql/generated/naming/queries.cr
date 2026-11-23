@@ -34,6 +34,7 @@ module Example::NamedStore
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+  # 作者状态
   enum PublicationStatus
     Draft
     InProgress
@@ -87,10 +88,14 @@ module Example::NamedStore
     end
   end
 
+  # 作者表
   struct Writer
     getter id : ::Example::RecordId
+    # 作者名称
     getter display_name : String
+    # 作者简介
     getter bio : String?
+    # 启用状态
     getter active : Bool
 
     def initialize(@id : ::Example::RecordId, @display_name : String, @bio : String?, @active : Bool)
@@ -98,7 +103,9 @@ module Example::NamedStore
   end
 
   struct NewWriter
+    # 作者名称
     getter display_name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@display_name : String, @bio : String?)
@@ -112,9 +119,12 @@ module Example::NamedStore
     end
   end
 
+  # 图书表
   struct Book
     getter id : ::Example::Identifier
+    # 作者编号
     getter author_id : ::Example::RecordId
+    # 图书名称
     getter title : String
 
     def initialize(@id : ::Example::Identifier, @author_id : ::Example::RecordId, @title : String)
@@ -122,7 +132,9 @@ module Example::NamedStore
   end
 
   struct ListNamedAuthorBooksRow
+    # 作者表
     getter writer : Writer?
+    # 图书表
     getter books : Book?
 
     def initialize(@writer : Writer?, @books : Book?)
@@ -130,7 +142,9 @@ module Example::NamedStore
   end
 
   struct CreateNamedBookParams
+    # 作者编号
     getter author_id : ::Example::RecordId
+    # 图书名称
     getter title : String
 
     def initialize(@author_id : ::Example::RecordId, @title : String)
@@ -138,7 +152,9 @@ module Example::NamedStore
   end
 
   struct WriterInput
+    # 作者名称
     getter display_name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@display_name : String, @bio : String?)
@@ -146,7 +162,9 @@ module Example::NamedStore
   end
 
   struct CopyNamedAuthorsParams
+    # 作者名称
     getter display_name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@display_name : String, @bio : String?)
@@ -155,6 +173,7 @@ module Example::NamedStore
 
   struct WriterSummary
     getter key : ::Example::RecordId
+    # 作者名称
     getter caption : String
 
     def initialize(@key : ::Example::RecordId, @caption : String)
@@ -169,6 +188,7 @@ module Example::NamedStore
   end
 
   struct LookupNamedStatusRow
+    # 记录状态
     getter status : PublicationStatus
 
     def initialize(@status : PublicationStatus)

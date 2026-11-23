@@ -49,6 +49,7 @@ module Example::Store
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+  # 作者状态
   enum AuthorStatus
     Draft
     InProgress
@@ -179,10 +180,14 @@ module Example::Store
     end
   end
 
+  # 作者表
   struct AuthorsRow
     getter id : Int64
+    # 作者名称
     getter name : String
+    # 作者简介
     getter bio : String?
+    # 启用状态
     getter active : Bool
 
     def initialize(@id : Int64, @name : String, @bio : String?, @active : Bool)
@@ -190,7 +195,9 @@ module Example::Store
   end
 
   struct CreateAuthorParams
+    # 作者名称
     getter name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@name : String, @bio : String?)
@@ -206,6 +213,7 @@ module Example::Store
 
   struct FindAuthorByNameRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -213,6 +221,7 @@ module Example::Store
   end
 
   struct FindAuthorByNameParams
+    # 作者名称
     getter name : String
 
     def initialize(@name : String)
@@ -220,6 +229,7 @@ module Example::Store
   end
 
   struct RenameAuthorParams
+    # 作者名称
     getter name : String
     getter id : Int64
 
@@ -241,9 +251,12 @@ module Example::Store
     end
   end
 
+  # 图书表
   struct BooksRow
     getter id : Int64
+    # 作者编号
     getter author_id : Int64
+    # 图书名称
     getter title : String
 
     def initialize(@id : Int64, @author_id : Int64, @title : String)
@@ -251,7 +264,9 @@ module Example::Store
   end
 
   struct CreateBookParams
+    # 作者编号
     getter author_id : Int64
+    # 图书名称
     getter title : String
 
     def initialize(@author_id : Int64, @title : String)
@@ -261,6 +276,7 @@ module Example::Store
   struct ListAuthorBooksRow
     getter author_id : Int64
     getter book_id : Int64?
+    # 图书名称
     getter title : String?
 
     def initialize(@author_id : Int64, @book_id : Int64?, @title : String?)
@@ -276,6 +292,7 @@ module Example::Store
 
   struct FindAuthorsByIdsRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -348,6 +365,7 @@ module Example::Store
   end
 
   struct EchoNullableArrayRow
+    # 数组元素
     getter items : Array(Int32?)?
 
     def initialize(@items : Array(Int32?)?)
@@ -369,6 +387,7 @@ module Example::Store
   end
 
   struct EchoNullableDocumentRow
+    # 文档内容
     getter payload : JSON::Any?
 
     def initialize(@payload : JSON::Any?)
@@ -451,7 +470,9 @@ module Example::Store
 
   struct ListNestedAuthorBooksRow
     getter before_marker : Int32
+    # 作者表
     getter authors : AuthorsRow?
+    # 图书表
     getter books : BooksRow?
     getter marker : Int32
 
@@ -460,7 +481,9 @@ module Example::Store
   end
 
   struct GetNestedAuthorBookRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 图书表
     getter books : BooksRow?
 
     def initialize(@authors : AuthorsRow?, @books : BooksRow?)
@@ -475,7 +498,9 @@ module Example::Store
   end
 
   struct ListNestedSelfJoinRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 作者表
     getter authors_2 : AuthorsRow?
 
     def initialize(@authors : AuthorsRow?, @authors_2 : AuthorsRow?)
@@ -483,7 +508,9 @@ module Example::Store
   end
 
   struct ListNestedRightJoinRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 图书表
     getter books : BooksRow?
 
     def initialize(@authors : AuthorsRow?, @books : BooksRow?)
@@ -491,15 +518,20 @@ module Example::Store
   end
 
   struct ListNestedFullJoinRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 图书表
     getter books : BooksRow?
 
     def initialize(@authors : AuthorsRow?, @books : BooksRow?)
     end
   end
 
+  # 存在标识样本表
   struct PresenceSamplesRow
+    # 启用状态
     getter active : Bool
+    # 备注
     getter note : String?
 
     def initialize(@active : Bool, @note : String?)
@@ -507,6 +539,7 @@ module Example::Store
   end
 
   struct ListNestedPresenceRow
+    # 存在标识样本表
     getter presence_samples : PresenceSamplesRow?
     getter marker : Int32
 
@@ -516,6 +549,7 @@ module Example::Store
 
   struct FindAuthorsByListRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -523,8 +557,10 @@ module Example::Store
   end
 
   struct FindAuthorsByListParams
+    # 作者名称
     getter excluded : String
     getter ids : Array(Int64)
+    # 作者名称
     getter names : Array(String)
 
     def initialize(@excluded : String, @ids : Array(Int64), @names : Array(String))
@@ -533,6 +569,7 @@ module Example::Store
 
   struct DeleteAuthorsByListParams
     getter ids : Array(Int64)
+    # 作者名称
     getter excluded : String
 
     def initialize(@ids : Array(Int64), @excluded : String)
@@ -540,7 +577,9 @@ module Example::Store
   end
 
   struct BatchCreateAuthorsParams
+    # 作者名称
     getter name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@name : String, @bio : String?)
@@ -549,6 +588,7 @@ module Example::Store
 
   struct BatchFindAuthorsRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -556,6 +596,7 @@ module Example::Store
   end
 
   struct BatchFindAuthorsParams
+    # 作者名称
     getter name : String
 
     def initialize(@name : String)
@@ -564,6 +605,7 @@ module Example::Store
 
   struct BatchListAuthorsRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -578,6 +620,7 @@ module Example::Store
   end
 
   struct BatchRenameAuthorsParams
+    # 作者名称
     getter name : String
     getter id : Int64
 
@@ -587,6 +630,7 @@ module Example::Store
 
   struct BatchAuthorsByListRow
     getter id : Int64
+    # 作者名称
     getter name : String
 
     def initialize(@id : Int64, @name : String)
@@ -601,7 +645,9 @@ module Example::Store
   end
 
   struct CopyAuthorsParams
+    # 作者名称
     getter name : String
+    # 作者简介
     getter bio : String?
 
     def initialize(@name : String, @bio : String?)
@@ -610,32 +656,53 @@ module Example::Store
 
   struct CopyArraySamplesParams
     getter id : Int64
+    # 数字矩阵
     getter matrix : Array(Array(Int32?))?
+    # 文本立方
     getter cube : Array(Array(Array(String?)))?
+    # 状态矩阵
     getter statuses : Array(Array(AuthorStatus?))?
+    # 唯一标识列表
     getter uuids : Array(UUID?)?
+    # 二进制内容
     getter data : Bytes?
+    # 文档内容
     getter payload : JSON::Any?
+    # 金额
     getter amount : PG::Numeric?
+    # 时间间隔
     getter duration : PG::Interval?
+    # 发生时间
     getter moment : Time?
+    # 启用状态
     getter enabled : Bool?
 
     def initialize(@id : Int64, @matrix : Array(Array(Int32?))?, @cube : Array(Array(Array(String?)))?, @statuses : Array(Array(AuthorStatus?))?, @uuids : Array(UUID?)?, @data : Bytes?, @payload : JSON::Any?, @amount : PG::Numeric?, @duration : PG::Interval?, @moment : Time?, @enabled : Bool?)
     end
   end
 
+  # 数组导入样本表
   struct ArraySamplesRow
     getter id : Int64
+    # 数字矩阵
     getter matrix : Array(Array(Int32?))?
+    # 文本立方
     getter cube : Array(Array(Array(String?)))?
+    # 状态矩阵
     getter statuses : Array(Array(AuthorStatus?))?
+    # 唯一标识列表
     getter uuids : Array(UUID?)?
+    # 二进制内容
     getter data : Bytes?
+    # 文档内容
     getter payload : JSON::Any?
+    # 金额
     getter amount : PG::Numeric?
+    # 时间间隔
     getter duration : PG::Interval?
+    # 发生时间
     getter moment : Time?
+    # 启用状态
     getter enabled : Bool?
 
     def initialize(@id : Int64, @matrix : Array(Array(Int32?))?, @cube : Array(Array(Array(String?)))?, @statuses : Array(Array(AuthorStatus?))?, @uuids : Array(UUID?)?, @data : Bytes?, @payload : JSON::Any?, @amount : PG::Numeric?, @duration : PG::Interval?, @moment : Time?, @enabled : Bool?)
@@ -651,9 +718,13 @@ module Example::Store
 
   struct SaveArraySampleParams
     getter id : Int64
+    # 数字矩阵
     getter matrix : Array(Array(Int32?))?
+    # 文本立方
     getter cube : Array(Array(Array(String?)))?
+    # 状态矩阵
     getter statuses : Array(Array(AuthorStatus?))?
+    # 唯一标识列表
     getter uuids : Array(UUID?)?
 
     def initialize(@id : Int64, @matrix : Array(Array(Int32?))?, @cube : Array(Array(Array(String?)))?, @statuses : Array(Array(AuthorStatus?))?, @uuids : Array(UUID?)?)
@@ -661,22 +732,33 @@ module Example::Store
   end
 
   struct ListNestedArraySamplesRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 数组导入样本表
     getter array_samples : ArraySamplesRow?
 
     def initialize(@authors : AuthorsRow?, @array_samples : ArraySamplesRow?)
     end
   end
 
+  # 常用类型样本表
   struct CommonValuesRow
     getter id : Int64
+    # 时刻
     getter clock : TimeOfDay
+    # 偏移时刻
     getter zoned_clock : TimeWithZone?
+    # 时刻矩阵
     getter clocks : Array(Array(TimeOfDay?))?
+    # 偏移时刻列表
     getter zoned_clocks : Array(TimeWithZone?)?
+    # 文档列表
     getter documents : Array(JSON::Any?)?
+    # 文档矩阵
     getter binary_documents : Array(Array(JSON::Any?))?
+    # 二进制列表
     getter binaries : Array(Bytes?)?
+    # 时间间隔矩阵
     getter durations : Array(Array(PG::Interval?))?
 
     def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
@@ -685,13 +767,21 @@ module Example::Store
 
   struct SaveCommonValueParams
     getter id : Int64
+    # 时刻
     getter clock : TimeOfDay
+    # 偏移时刻
     getter zoned_clock : TimeWithZone?
+    # 时刻矩阵
     getter clocks : Array(Array(TimeOfDay?))?
+    # 偏移时刻列表
     getter zoned_clocks : Array(TimeWithZone?)?
+    # 文档列表
     getter documents : Array(JSON::Any?)?
+    # 文档矩阵
     getter binary_documents : Array(Array(JSON::Any?))?
+    # 二进制列表
     getter binaries : Array(Bytes?)?
+    # 时间间隔矩阵
     getter durations : Array(Array(PG::Interval?))?
 
     def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
@@ -707,13 +797,21 @@ module Example::Store
 
   struct CopyCommonValuesParams
     getter id : Int64
+    # 时刻
     getter clock : TimeOfDay
+    # 偏移时刻
     getter zoned_clock : TimeWithZone?
+    # 时刻矩阵
     getter clocks : Array(Array(TimeOfDay?))?
+    # 偏移时刻列表
     getter zoned_clocks : Array(TimeWithZone?)?
+    # 文档列表
     getter documents : Array(JSON::Any?)?
+    # 文档矩阵
     getter binary_documents : Array(Array(JSON::Any?))?
+    # 二进制列表
     getter binaries : Array(Bytes?)?
+    # 时间间隔矩阵
     getter durations : Array(Array(PG::Interval?))?
 
     def initialize(@id : Int64, @clock : TimeOfDay, @zoned_clock : TimeWithZone?, @clocks : Array(Array(TimeOfDay?))?, @zoned_clocks : Array(TimeWithZone?)?, @documents : Array(JSON::Any?)?, @binary_documents : Array(Array(JSON::Any?))?, @binaries : Array(Bytes?)?, @durations : Array(Array(PG::Interval?))?)
@@ -721,7 +819,9 @@ module Example::Store
   end
 
   struct ListNestedCommonValuesRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 常用类型样本表
     getter common_values : CommonValuesRow?
 
     def initialize(@authors : AuthorsRow?, @common_values : CommonValuesRow?)
@@ -781,6 +881,7 @@ module Example::Store
   end
 
   struct RenameAuthorAfterWaitParams
+    # 作者名称
     getter name : String
     getter id : Int64
     getter seconds : Float64

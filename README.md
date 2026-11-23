@@ -133,6 +133,8 @@ author = queries.create_author(input)
 
 查询说明和 sqlc 提供的来源文件名会自动保留在生成方法的文档注释中。可开启 `emit_sql_as_comment: true` 额外显示语句。示例、命名和限制见 [参数记录与生成文档](docs/development.md)。
 
+结构文件中表、列和枚举类型的数据库注释也会自动透传到生成类型及字段，包括共享或嵌套记录、查询结果及参数记录；别名和 `rename` 按原始列来源对应说明。无需新增配置或修改驱动，完整规则见 [数据库注释透传](docs/database-comments.md)。
+
 ## 连接与嵌套事务
 
 已有连接池时继续直接使用：

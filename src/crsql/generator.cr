@@ -111,7 +111,12 @@ module CrSQL
           emit_model = register_table_model(row_type, identity)
         end
         if emit_model
-          emit_model(models, row_type, fields, types)
+          if shared
+            table = catalog_table(query.columns.first.table.not_nil!).not_nil!
+            emit_model(models, row_type, fields, types, table.columns.map(&.comment), table.comment)
+          else
+            emit_model(models, row_type, fields, types, query.columns.map { |column| column_comment(column) }, complete_table_comment(query.columns))
+          end
         end
       end
 
@@ -140,7 +145,7 @@ module CrSQL
         if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == params_type } || @emitted_tables.has_key?(params_type)
           raise Error.new("Parameter record #{params_type} conflicts with a result type")
         end
-        emit_model(models, params_type, param_names, param_types)
+        emit_model(models, params_type, param_names, param_types, params.map { |param| column_comment(param.column) })
         if query.cmd == ":copyfrom"
           emit_copy_method(queries, query, method_name, params_type, params, param_names)
           return
@@ -464,10 +469,48 @@ module CrSQL
       nil
     end
 
-    private def emit_model(io, name, fields, types)
+    private def catalog_table(origin : Protocol::Identifier) : Protocol::Table?
+      catalog = @request.catalog
+      return nil unless catalog
+      schema_name = origin.schema.empty? ? catalog.default_schema : origin.schema
+      catalog.schemas.find { |schema| schema.name == schema_name }.try(&.tables.find { |table| table.rel.name == origin.name })
+    end
+
+    private def column_comment(column : Protocol::Column) : String
+      return column.comment unless column.comment.empty?
+      if origin = column.embed_table
+        return catalog_table(origin).try(&.comment) || ""
+      end
+      origin = column.table
+      return "" unless origin && (table = catalog_table(origin))
+      name = column.original_name.empty? ? column.name : column.original_name
+      table.columns.find { |field| field.name == name }.try(&.comment) || ""
+    end
+
+    private def complete_table_comment(columns : Array(Protocol::Column)) : String
+      first = columns.first?
+      return "" unless first && (origin = first.table) && (table = catalog_table(origin))
+      return "" unless table.columns.size == columns.size
+      default_schema = @request.catalog.not_nil!.default_schema
+      schema_name = origin.schema.empty? ? default_schema : origin.schema
+      same_table = columns.all? do |column|
+        source = column.table
+        source && !column.embed_table && source.name == origin.name &&
+          (source.schema.empty? ? default_schema : source.schema) == schema_name
+      end
+      return "" unless same_table
+      names = columns.map { |column| column.original_name.empty? ? column.name : column.original_name }
+      names.sort == table.columns.map(&.name).sort ? table.comment : ""
+    end
+
+    private def emit_model(io, name, fields, types, comments = [] of String, comment = "")
       raise Error.new("Result or parameter type #{name} is duplicated") unless @model_names.add?(name)
+      Documentation.emit(io, comment, "  ")
       io << "  struct #{name}\n"
-      fields.zip(types).each { |field, type| io << "    getter #{field} : #{type}\n" }
+      fields.zip(types).each_with_index do |(field, type), index|
+        Documentation.emit(io, comments[index]? || "", "    ")
+        io << "    getter #{field} : #{type}\n"
+      end
       io << "\n    def initialize("
       io << fields.zip(types).map { |field, type| "@#{field} : #{type}" }.join(", ")
       io << ")\n    end\n  end\n\n"
@@ -517,7 +560,7 @@ module CrSQL
       context = Protocol::Identifier.new(origin.name, schema_name)
       types = table.columns.map { |field| @mapper.map(field, context) }
       if register_table_model(name, "#{schema_name}.#{origin.name}")
-        emit_model(models, name, fields, types)
+        emit_model(models, name, fields, types, table.columns.map(&.comment), table.comment)
       end
       unless @embedded_readers.has_key?(name)
         @embedded_readers[name] = build_embedded_reader(name, table, schema_name)

@@ -1,6 +1,6 @@
 module CrSQL
   class Enums
-    record Definition, identity : String, name : String, labels : Array(String)
+    record Definition, identity : String, name : String, labels : Array(String), comment : String
 
     getter used = Set(String).new
     @definitions = {} of String => Definition
@@ -11,7 +11,7 @@ module CrSQL
         schema.enums.each do |definition|
           identity = "#{schema.name}.#{definition.name}"
           prefix = schema.name == catalog.default_schema ? "" : type_name(schema.name)
-          @definitions[identity] = Definition.new(identity, naming.type(prefix + type_name(definition.name)), definition.vals)
+          @definitions[identity] = Definition.new(identity, naming.type(prefix + type_name(definition.name)), definition.vals, definition.comment)
         end
       end
     end
@@ -35,6 +35,7 @@ module CrSQL
           end
           raise Error.new("Enum type #{identity} has no labels") if definition.labels.empty?
           members = members(definition.labels)
+          Documentation.emit(io, definition.comment, "  ")
           io << "  enum #{name}\n"
           members.each { |member| io << "    #{member}\n" }
           io << "\n    def self.from_db(value : ::String) : self\n      case value\n"

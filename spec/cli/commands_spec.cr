@@ -139,6 +139,42 @@ describe "crsql commands" do
     end
   end
 
+  it "passes database comments from real sqlc metadata into compilable and repeatable Crystal records" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      File.write(File.join(directory, "db/schema.sql"), <<-'SQL')
+        CREATE TYPE status AS ENUM ('draft');
+        COMMENT ON TYPE status IS '作者状态';
+        CREATE TABLE authors (id bigint PRIMARY KEY, name text NOT NULL, state status NOT NULL);
+        COMMENT ON TABLE authors IS '作者表';
+        COMMENT ON COLUMN authors.name IS E'作者名称\r\n\n  #{not_crystal_code}\r{{ raise "not_crystal_code" }}';
+        COMMENT ON COLUMN authors.state IS '作者状态';
+        SQL
+      File.write(File.join(directory, "db/queries.sql"), <<-'SQL')
+        -- name: GetAuthor :one
+        -- 获取作者。
+        SELECT id, name, state FROM authors WHERE name = sqlc.arg(lookup);
+        SQL
+      path = File.join(directory, "sqlc.yaml")
+      File.write(path, File.read(path) + "          emit_params_struct: true\n")
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.join(directory, "src/db/queries.cr")
+      source = File.read(generated)
+      source.should contain("# 作者表\n  struct GetAuthorRow")
+      source.should contain("# 作者状态\n  enum Status")
+      source.should contain("# 作者名称\n    #\n    #   \#{not_crystal_code}\n    # {{ raise \"not_crystal_code\" }}\n    getter name : String")
+      source.should contain("getter lookup : String")
+      source.should contain("获取作者。")
+      errors = IO::Memory.new
+      status = Process.run("crystal", ["build", "--no-codegen", generated], chdir: File.expand_path("../..", __DIR__), error: errors)
+      status.success?.should be_true, errors.to_s
+      crsql(["check"], directory)[0].should eq(0)
+      crsql(["generate"], directory)[0].should eq(0)
+      File.read(generated).should eq(source)
+    end
+  end
+
   it "reports missing or invalid configuration and missing sqlc clearly" do
     with_project do |directory|
       crsql(["generate"], directory)[2].should contain("Run crsql init")
