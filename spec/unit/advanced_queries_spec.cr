@@ -60,7 +60,7 @@ describe "advanced query generation" do
     source.should contain("__crsql_copy_field(__crsql_io, __crsql_item.id)")
     source.should contain("__crsql_copy_field(__crsql_io, __crsql_item.name)")
     source.should contain("__crsql_writer.__crsql_finish")
-    source.should contain("ensure\n          __crsql_writer.close")
+    source.should match(/ensure\n\s+__crsql_writer\.close/)
     source.should contain("result.rows_affected")
   end
 

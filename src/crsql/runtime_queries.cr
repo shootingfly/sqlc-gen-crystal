@@ -1,10 +1,29 @@
 module CrSQL::RuntimeQueries
+  OBSERVATION = <<-'CRYSTAL'
+    struct QueryEvent
+      getter query_name : ::String
+      getter duration : ::Time::Span
+      getter error : ::Exception?
+
+      def initialize(@query_name : ::String, @duration : ::Time::Span, @error : ::Exception?)
+      end
+
+      def success? : ::Bool
+        error.nil?
+      end
+    end
+
+    alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+
+  CRYSTAL
+
   SETUP = <<-'CRYSTAL'
       @db : DB::Database | DB::Connection
       @transaction : DB::Transaction?
       @statement_timeout_ms : Int32?
+      getter observer : QueryObserver?
 
-      def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil)
+      def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil)
         @statement_timeout_ms = statement_timeout.try do |duration|
           nanoseconds = duration.to_nanoseconds
           raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
@@ -28,17 +47,46 @@ module CrSQL::RuntimeQueries
       end
 
       def with_timeout(duration : Time::Span?) : Queries
-        Queries.new(@transaction || @db, statement_timeout: duration)
+        Queries.new(@transaction || @db, statement_timeout: duration, observer: observer)
+      end
+
+      def with_observer(callback : QueryObserver?) : Queries
+        Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback)
       end
 
       def with_transaction(transaction : DB::Transaction) : Queries
-        Queries.new(transaction, statement_timeout: statement_timeout)
+        Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
       end
 
       def transaction(&)
         context = @transaction || @db
         context.transaction do |transaction|
-          yield Queries.new(transaction, statement_timeout: statement_timeout)
+          yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+        end
+      end
+
+      private def __crsql_observe(query_name : ::String, &block : -> U) : U forall U
+        callback = observer
+        return yield unless callback
+
+        started = ::Time.instant
+        failure : ::Exception? = nil
+        begin
+          yield
+        rescue error
+          failure = error
+          raise error
+        ensure
+          duration = ::Time.instant - started
+          begin
+            callback.call(QueryEvent.new(query_name, duration, failure))
+          rescue callback_error
+            # Diagnostics must not replace the query result or original error.
+            begin
+              ::Log.for("crsql.observer").warn &.emit("Query observer failed", query_name: query_name, error_type: callback_error.class.name)
+            rescue
+            end
+          end
         end
       end
 

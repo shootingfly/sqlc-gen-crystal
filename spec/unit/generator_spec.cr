@@ -11,7 +11,7 @@ describe CrSQL do
     source.should contain("def get_author(*, id : Int64) : GetAuthorRow")
     source.should contain("def get_author?(*, id : Int64) : GetAuthorRow?")
     source.should contain("__sqlc_rs.read(String)")
-    source.should contain("Queries.new(transaction, statement_timeout: statement_timeout)")
+    source.should contain("Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)")
   end
 
   it "rejects unsupported types with the query source" do

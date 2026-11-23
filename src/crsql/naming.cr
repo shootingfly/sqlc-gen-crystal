@@ -12,7 +12,7 @@ module CrSQL
       value = @renames[default.underscore]?
       return default unless value && value[0].ascii_uppercase?
       reserved = TypeMapper::TYPES.values.map { |name| name.split("::").first }
-      if (reserved + %w(Queries Array Enum Nil Object DB PG JSON UUID ArrayBuffer TimeOfDay TimeWithZone)).includes?(value)
+      if (reserved + %w(Queries QueryEvent QueryObserver Array Enum Nil Object DB PG JSON UUID ArrayBuffer TimeOfDay TimeWithZone)).includes?(value)
         raise Error.new("Renamed type #{value} conflicts with a builtin or generated helper")
       end
       value
