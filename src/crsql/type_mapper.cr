@@ -66,12 +66,20 @@ module CrSQL
     getter uses_arrays = false
     getter uses_time = false
     getter uses_json = false
+    getter uses_precise_time = false
     getter uses_array_bind = false
     @default_schema : String
     @overrides : Array(Protocol::TypeOverride)
     @mysql_enum_types : Set(String)
 
     def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql")
+      unless %w(milliseconds nanoseconds).includes?(options.sqlite_time_precision)
+        raise Error.new("sqlite_time_precision must be milliseconds or nanoseconds")
+      end
+      if @engine != "sqlite" && options.sqlite_time_precision == "nanoseconds"
+        raise Error.new("sqlite_time_precision is only supported with SQLite")
+      end
+      @sqlite_time_precision = options.sqlite_time_precision
       @mysql_enum_types = Set(String).new
       catalog.try(&.schemas.each { |schema| schema.enums.each { |definition| @mysql_enum_types << definition.name } })
       @default_schema = catalog.try(&.default_schema) || "public"
@@ -169,6 +177,10 @@ module CrSQL
           raise Error.new("Override #{rule.crystal_type} needs a converter: the driver reads #{read_type}")
         end
         return Resolution.new(rule.crystal_type, read_type, rule.converter)
+      end
+      if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && %w(datetime timestamp).includes?(column.type.name)
+        @uses_precise_time = true
+        return Resolution.new("Time", "String", "SQLiteTimeConverter")
       end
       if definition = (@engine != "postgresql" ? nil : @enums.find(canonical_type(column.type)))
         @enums.use(definition)

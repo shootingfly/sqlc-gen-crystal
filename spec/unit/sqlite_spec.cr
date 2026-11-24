@@ -51,3 +51,17 @@ describe "SQLite generation" do
     end
   end
 end
+
+describe "SQLite time precision configuration" do
+  it "keeps default driver behavior and supports explicitly selected nanosecond storage" do
+    column = CrSQL::Protocol::Column.from_json(%({"type":{"name":"datetime"}}))
+    CrSQL::TypeMapper.new(engine: "sqlite").raw_type(column).should eq("Time")
+    options = CrSQL::Protocol::Options.from_json(%({"sqlite_time_precision":"nanoseconds"}))
+    mapper = CrSQL::TypeMapper.new(options, engine: "sqlite")
+    mapper.map(column).should eq("Time?")
+    mapper.raw_type(column).should eq("String")
+    expect_raises(CrSQL::Error, /only supported with SQLite/) { CrSQL::TypeMapper.new(options, engine: "mysql") }
+    options = CrSQL::Protocol::Options.from_json(%({"sqlite_time_precision":"unknown"}))
+    expect_raises(CrSQL::Error, /sqlite_time_precision/) { CrSQL::TypeMapper.new(options, engine: "sqlite") }
+  end
+end

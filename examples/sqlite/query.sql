@@ -55,3 +55,6 @@ SELECT id, CAST(optional_value AS TEXT) AS value FROM type_values WHERE id = sql
 -- name: GetAuthorWithOptionalTypes :many
 SELECT a.id, CAST(t.optional_value AS TEXT) AS value
 FROM authors a LEFT JOIN type_values t ON t.id = a.id ORDER BY a.id;
+
+-- name: UpdateOptionalMoment :exec
+UPDATE type_values SET optional_moment = sqlc.narg(moment) WHERE id = sqlc.arg(id);

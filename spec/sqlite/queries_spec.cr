@@ -68,8 +68,8 @@ describe Example::SQLiteStore::Queries do
   end
 
   it "round trips native values and nullable parameter records" do
-    with_sqlite do |queries|
-      moment = Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_456_000)
+    with_sqlite do |queries, db|
+      moment = Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_456_789)
       params = Example::SQLiteStore::InsertTypesParams.new(1_i64, 50_000_i64, 2.5, true, Bytes[0, 128, 255], "2026-11-24", moment, nil)
       queries.insert_types(params)
       row = queries.get_types(id: 1_i64)
@@ -78,7 +78,17 @@ describe Example::SQLiteStore::Queries do
       row.flag.should be_true
       row.payload.should eq(Bytes[0, 128, 255])
       row.day.should eq("2026-11-24")
-      row.moment.should eq(Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_000_000))
+      row.moment.should eq(moment)
+      db.query_one("SELECT moment FROM type_values WHERE id = 1", as: String).should eq("2026-11-24 12:30:15.123456789")
+      row.optional_moment.should be_nil
+      queries.update_optional_moment(id: 1_i64, moment: moment)
+      queries.get_types(id: 1_i64).optional_moment.should eq(moment)
+      queries.update_optional_moment(id: 1_i64, moment: nil)
+      queries.get_types(id: 1_i64).optional_moment.should be_nil
+      db.exec("UPDATE type_values SET moment = ? WHERE id = 1", "2026-11-24 12:30:15.123")
+      queries.get_types(id: 1_i64).moment.nanosecond.should eq(123_000_000)
+      db.exec("UPDATE type_values SET moment = ? WHERE id = 1", "2026-11-24 12:30:15")
+      queries.get_types(id: 1_i64).moment.nanosecond.should eq(0)
       row.optional_value.should be_nil
       queries.get_optional_text(id: 1_i64).value.should be_nil
       queries.create_author(name: "present", bio: nil)

@@ -292,6 +292,27 @@ class MySql::Statement
   end
 end
 
+struct MySql::Type::Time
+  def self.write(packet, value : ::Time::Span)
+    nanoseconds = value.to_nanoseconds
+    magnitude = nanoseconds.abs // 1000
+    maximum = (838_i64 * 3600 + 59 * 60 + 59) * 1_000_000 + 999_999
+    raise ArgumentError.new("MySQL TIME exceeds 838:59:59.999999") if magnitude > maximum
+    microseconds = magnitude.to_i64
+    seconds, fraction = microseconds.divmod(1_000_000)
+    days, remaining = seconds.divmod(86400)
+    hours, remaining = remaining.divmod(3600)
+    minutes, seconds = remaining.divmod(60)
+    packet.write_byte(12_u8)
+    packet.write_byte(nanoseconds < 0 ? 1_u8 : 0_u8)
+    packet.write_bytes(days.to_u32, IO::ByteFormat::LittleEndian)
+    packet.write_byte(hours.to_u8)
+    packet.write_byte(minutes.to_u8)
+    packet.write_byte(seconds.to_u8)
+    packet.write_bytes(fraction.to_u32, IO::ByteFormat::LittleEndian)
+  end
+end
+
 require "json"
 
 module Example::MySQLStore
@@ -570,6 +591,34 @@ module Example::MySQLStore
     getter total : Int64
 
     def initialize(@total : Int64)
+    end
+  end
+
+  struct EchoDurationRow
+    getter value : Time::Span
+
+    def initialize(@value : Time::Span)
+    end
+  end
+
+  struct EchoDurationParams
+    getter duration : Time::Span
+
+    def initialize(@duration : Time::Span)
+    end
+  end
+
+  struct EchoMomentRow
+    getter value : Time
+
+    def initialize(@value : Time)
+    end
+  end
+
+  struct EchoMomentParams
+    getter moment : Time
+
+    def initialize(@moment : Time)
     end
   end
 
@@ -1203,6 +1252,74 @@ module Example::MySQLStore
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one?(COUNT_NATIVE_VALUES_SQL) do |__sqlc_rs|
             CountNativeValuesRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    ECHO_DURATION_SQL = "SELECT CAST(? AS TIME(6)) AS value"
+
+    # Source: "query.sql"
+    def echo_duration(params : EchoDurationParams) : EchoDurationRow
+      self.echo_duration(duration: params.duration)
+    end
+
+    # Source: "query.sql"
+    def echo_duration?(params : EchoDurationParams) : EchoDurationRow?
+      self.echo_duration?(duration: params.duration)
+    end
+
+    # Source: "query.sql"
+    def echo_duration(*, duration : Time::Span) : EchoDurationRow
+      __crsql_observe("EchoDuration") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(ECHO_DURATION_SQL, duration) do |__sqlc_rs|
+            EchoDurationRow.new(__sqlc_rs.read(Time::Span))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def echo_duration?(*, duration : Time::Span) : EchoDurationRow?
+      __crsql_observe("EchoDuration") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(ECHO_DURATION_SQL, duration) do |__sqlc_rs|
+            EchoDurationRow.new(__sqlc_rs.read(Time::Span))
+          end
+        end
+      end
+    end
+
+    ECHO_MOMENT_SQL = "SELECT CAST(? AS DATETIME(6)) AS value"
+
+    # Source: "query.sql"
+    def echo_moment(params : EchoMomentParams) : EchoMomentRow
+      self.echo_moment(moment: params.moment)
+    end
+
+    # Source: "query.sql"
+    def echo_moment?(params : EchoMomentParams) : EchoMomentRow?
+      self.echo_moment?(moment: params.moment)
+    end
+
+    # Source: "query.sql"
+    def echo_moment(*, moment : Time) : EchoMomentRow
+      __crsql_observe("EchoMoment") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
+            EchoMomentRow.new(__sqlc_rs.read(Time))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def echo_moment?(*, moment : Time) : EchoMomentRow?
+      __crsql_observe("EchoMoment") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
+            EchoMomentRow.new(__sqlc_rs.read(Time))
           end
         end
       end

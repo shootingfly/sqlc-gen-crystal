@@ -19,6 +19,17 @@ module Example::SQLiteStore
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
 
+  private module SQLiteTimeConverter
+    def self.from_db(value : String) : Time
+      format = value.includes?('.') ? "%F %H:%M:%S.%N" : "%F %H:%M:%S"
+      Time.parse(value, format, location: Time::Location::UTC)
+    end
+
+    def self.to_db(value : Time) : String
+      value.in(Time::Location::UTC).to_s("%F %H:%M:%S.%N")
+    end
+  end
+
   def self.open(uri : String, *, observer : QueryObserver? = nil, &)
     DB.open(uri) do |database|
       yield Queries.new(database, observer: observer)
@@ -125,9 +136,10 @@ module Example::SQLiteStore
     getter payload : Bytes
     getter day : String
     getter moment : Time
+    getter optional_moment : Time?
     getter optional_value : String?
 
-    def initialize(@id : Int64, @small : Int64, @amount : Float64, @flag : Bool, @payload : Bytes, @day : String, @moment : Time, @optional_value : String?)
+    def initialize(@id : Int64, @small : Int64, @amount : Float64, @flag : Bool, @payload : Bytes, @day : String, @moment : Time, @optional_moment : Time?, @optional_value : String?)
     end
   end
 
@@ -175,6 +187,14 @@ module Example::SQLiteStore
     getter value : String?
 
     def initialize(@id : Int64, @value : String?)
+    end
+  end
+
+  struct UpdateOptionalMomentParams
+    getter moment : Time?
+    getter id : Int64
+
+    def initialize(@moment : Time?, @id : Int64)
     end
   end
 
@@ -246,6 +266,14 @@ module Example::SQLiteStore
 
     private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
       yield @db
+    end
+
+    private def __crsql_from_db(value, converter)
+      value.nil? ? nil : converter.from_db(value)
+    end
+
+    private def __crsql_to_db(value, converter)
+      value.nil? ? nil : converter.to_db(value)
     end
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio) VALUES (?1, ?2) RETURNING id, name, bio"
@@ -593,13 +621,13 @@ module Example::SQLiteStore
     def insert_types(*, id : Int64, small : Int64, amount : Float64, flag : Bool, payload : Bytes, day : String, moment : Time, optional_value : String?) : Nil
       __crsql_observe("InsertTypes") do
         __crsql_execute do |__crsql_executor|
-          __crsql_executor.exec(INSERT_TYPES_SQL, id, small, amount, flag, payload, day, moment, optional_value)
+          __crsql_executor.exec(INSERT_TYPES_SQL, id, small, amount, flag, payload, day, SQLiteTimeConverter.to_db(moment), optional_value)
           nil
         end
       end
     end
 
-    GET_TYPES_SQL = "SELECT id, small, amount, flag, payload, day, moment, optional_value FROM type_values WHERE id = ?"
+    GET_TYPES_SQL = "SELECT id, small, amount, flag, payload, day, moment, optional_moment, optional_value FROM type_values WHERE id = ?"
 
     # Source: "query.sql"
     def get_types(params : GetTypesParams) : TypeValuesRow
@@ -616,7 +644,7 @@ module Example::SQLiteStore
       __crsql_observe("GetTypes") do
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one(GET_TYPES_SQL, id) do |__sqlc_rs|
-            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(Bytes), __sqlc_rs.read(String), __sqlc_rs.read(Time), __sqlc_rs.read(String?))
+            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(Bytes), __sqlc_rs.read(String), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), SQLiteTimeConverter), __sqlc_rs.read(String?))
           end
         end
       end
@@ -627,7 +655,7 @@ module Example::SQLiteStore
       __crsql_observe("GetTypes") do
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one?(GET_TYPES_SQL, id) do |__sqlc_rs|
-            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(Bytes), __sqlc_rs.read(String), __sqlc_rs.read(Time), __sqlc_rs.read(String?))
+            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(Bytes), __sqlc_rs.read(String), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), SQLiteTimeConverter), __sqlc_rs.read(String?))
           end
         end
       end
@@ -841,6 +869,23 @@ module Example::SQLiteStore
           __crsql_executor.query_each(GET_AUTHOR_WITH_OPTIONAL_TYPES_SQL) do |__sqlc_rs|
             yield GetAuthorWithOptionalTypesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
           end
+          nil
+        end
+      end
+    end
+
+    UPDATE_OPTIONAL_MOMENT_SQL = "UPDATE type_values SET optional_moment = ?1 WHERE id = ?2"
+
+    # Source: "query.sql"
+    def update_optional_moment(params : UpdateOptionalMomentParams) : Nil
+      self.update_optional_moment(moment: params.moment, id: params.id)
+    end
+
+    # Source: "query.sql"
+    def update_optional_moment(*, moment : Time?, id : Int64) : Nil
+      __crsql_observe("UpdateOptionalMoment") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(UPDATE_OPTIONAL_MOMENT_SQL, __crsql_to_db(moment, SQLiteTimeConverter), id)
           nil
         end
       end

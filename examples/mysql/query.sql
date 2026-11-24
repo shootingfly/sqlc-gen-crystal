@@ -60,3 +60,9 @@ SELECT id FROM native_values WHERE id IN (sqlc.slice('ids')) ORDER BY id;
 
 -- name: CountNativeValues :one
 SELECT COUNT(*) AS total FROM native_values;
+
+-- name: EchoDuration :one
+SELECT CAST(sqlc.arg(duration) AS TIME(6)) AS value;
+
+-- name: EchoMoment :one
+SELECT CAST(sqlc.arg(moment) AS DATETIME(6)) AS value;

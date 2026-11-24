@@ -12,5 +12,6 @@ CREATE TABLE type_values (
   payload blob NOT NULL,
   day date NOT NULL,
   moment datetime NOT NULL,
+  optional_moment datetime,
   optional_value text
 );

@@ -101,6 +101,7 @@ module CrSQL::Protocol
     getter requires : Array(String) = [] of String
     getter overrides : Array(TypeOverride) = [] of TypeOverride
     getter rename : Hash(String, String) = {} of String => String
+    getter sqlite_time_precision : String = "milliseconds"
     getter nullable_results : Hash(String, Array(String)) = {} of String => Array(String)
   end
 
