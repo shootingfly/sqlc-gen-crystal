@@ -1,0 +1,68 @@
+require "spec"
+require "../../examples/mysql/generated/queries"
+
+private def with_modern_mysql_user(&)
+  url = ENV["MYSQL_AUTH_ADMIN_URL"]? || ENV["MYSQL_DATABASE_URL"]? || raise "Set MYSQL_DATABASE_URL"
+  directory = ENV["MYSQL_TLS_DIR"]? || raise "Set MYSQL_TLS_DIR to the disposable test certificate directory"
+  username = "crsql_auth_#{Random::Secure.hex(6)}"
+  password = Random::Secure.hex(16)
+  DB.open(url) do |admin|
+    admin.unprepared.exec("CREATE USER '#{username}'@'%' IDENTIFIED WITH caching_sha2_password BY '#{password}'")
+    begin
+      admin.unprepared.exec("GRANT SELECT ON crsql_test.* TO '#{username}'@'%'")
+      uri = URI.parse(url)
+      uri.user = username
+      uri.password = password
+      uri.host = "localhost"
+      params = uri.query_params
+      params["ssl-mode"] = "verify_identity"
+      params["ssl-ca"] = File.join(directory, "ca.pem")
+      uri.query = params.to_s
+      yield uri, directory
+    ensure
+      admin.unprepared.exec("DROP USER IF EXISTS '#{username}'@'%'")
+    end
+  end
+end
+
+describe "MySQL plugin authentication" do
+  it "supports cold full authentication and cached proof using verified encrypted connections" do
+    with_modern_mysql_user do |uri|
+      2.times do
+        Example::MySQLStore.open(uri.to_s) { |queries| queries.list_authors.should be_empty }
+      end
+    end
+  end
+
+  it "preserves server errors for incorrect passwords" do
+    with_modern_mysql_user do |uri|
+      uri.password = "incorrect-password"
+      expect_raises(MySql::Connection::PacketError, /Access denied/) { DB.open(uri.to_s) { } }
+    end
+  end
+
+  it "validates the server hostname" do
+    with_modern_mysql_user do |uri|
+      uri.host = "127.0.0.1" # The test certificate is issued only for localhost.
+      expect_raises(OpenSSL::SSL::Error) { DB.open(uri.to_s) { } }
+    end
+  end
+
+  it "rejects an untrusted certificate authority" do
+    with_modern_mysql_user do |uri, directory|
+      params = uri.query_params
+      params["ssl-ca"] = File.join(directory, "other-ca.pem")
+      uri.query = params.to_s
+      expect_raises(OpenSSL::SSL::Error) { DB.open(uri.to_s) { } }
+    end
+  end
+
+  it "never sends a full authentication password over unencrypted TCP" do
+    with_modern_mysql_user do |uri|
+      params = uri.query_params
+      params["ssl-mode"] = "disabled"
+      uri.query = params.to_s
+      expect_raises(MySql::Connection::PacketError, /full authentication requires an encrypted/) { DB.open(uri.to_s) { } }
+    end
+  end
+end

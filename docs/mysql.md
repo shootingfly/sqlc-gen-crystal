@@ -34,7 +34,17 @@ end
 
 ## 连接认证限制
 
-`crystal-mysql` 0.18.0 依赖 `mysql_native_password` 认证。MySQL 8.4 默认禁用该认证方式，需要服务器启动时显式启用，并为应用账号配置对应认证插件。MySQL 9 已移除此插件，当前驱动无法连接，不能用于该版本。参见 [MySQL 官方认证说明](https://dev.mysql.com/doc/refman/8.4/en/native-pluggable-authentication.html)。自动检查使用 MySQL 8.4 并显式启用此插件。
+生成代码携带针对 `crystal-mysql` 0.18.x 的认证适配，支持 `caching_sha2_password` 的首次完整认证、缓存认证及认证插件切换，也保留 `mysql_native_password` 兼容。应用仍只需依赖 MySQL 驱动，无需在运行时依赖 crsql 或 Go。适配会替换驱动的连接构造方法；导入生成代码后，常规 `DB.open("mysql://...")` 也使用该认证流程。
+
+MySQL 9 不再需要启用旧认证插件。首次完整认证要求加密连接或本地 Unix 套接字；不支持在明文网络连接中通过动态获取公钥发送密码。建议显式启用证书及主机名校验：
+
+```crystal
+App::Store.open("mysql://user:password@localhost/app?ssl-mode=verify_identity&ssl-ca=/path/to/ca.pem") do |queries|
+  # Use queries here.
+end
+```
+
+`ssl-mode=verify_ca` 校验证书链，`verify_identity` 同时校验主机名；错误密码、错误主机名和不受信任的证书都会导致连接失败。MySQL 的认证流程依据 [官方认证协议说明](https://dev.mysql.com/doc/dev/mysql-server/latest/page_caching_sha2_authentication_exchanges.html)。自动检查覆盖 MySQL 8.4、9.3，以及新建临时账号的首次认证、缓存认证和拒绝路径。
 
 ## 类型映射
 
@@ -103,7 +113,7 @@ MYSQL_DATABASE_URL=mysql://root@127.0.0.1/crsql_test make integration-mysql
 make check
 ```
 
-已在 MySQL 8.4.5、crystal-mysql 0.18.0 上通过实库验证。
+已在 MySQL 8.4.5、9.3.0 和 crystal-mysql 0.18.0 上通过实库验证。完整认证测试需要额外设置 `MYSQL_TLS_DIR` 指向通过 `sh spec/support/mysql_tls.sh /tmp/crsql-test-tls` 创建的临时证书目录；服务器须使用其中的服务器证书。若测试认证的服务器不同于基本查询测试服务器，可设置 `MYSQL_AUTH_ADMIN_URL`。认证测试会创建并清理临时账号，因此管理连接须有创建账号和授权权限。
 
 测试会删除测试库中 `authors`、`type_values` 和 `exact_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 

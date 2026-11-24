@@ -9,6 +9,7 @@ require "./crsql/type_mapper"
 require "./crsql/naming"
 require "./crsql/runtime_types"
 require "./crsql/runtime_queries"
+require "./crsql/mysql_runtime"
 require "./crsql/sql"
 require "./crsql/generator"
 
