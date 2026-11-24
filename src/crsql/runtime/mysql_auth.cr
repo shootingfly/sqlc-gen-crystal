@@ -23,7 +23,7 @@ class MySql::Connection
 
   def __crsql_new_control_connection : MySql::Connection
     mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
-    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size)
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size, crsql_max_packet_size: __crsql_max_packet_size)
   end
 
   # Close the raw transport first: graceful protocol/TLS shutdown may itself
@@ -64,13 +64,17 @@ class MySql::Connection
 
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
-  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128)
+  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128, crsql_max_packet_size : Int32 = 64 * 1024 * 1024)
     super(options)
     @__crsql_control_timeout = crsql_control_timeout
     unless 0 <= crsql_statement_cache_size <= 65535
       raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
     end
     @__crsql_statement_cache_size = crsql_statement_cache_size
+    unless 1024 <= crsql_max_packet_size <= 1_073_741_824
+      raise ArgumentError.new("crsql_max_packet_size must be between 1024 and 1073741824 bytes")
+    end
+    @__crsql_max_packet_size = crsql_max_packet_size
     @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
@@ -176,7 +180,7 @@ class MySql::Connection
 
   private def __crsql_auth_header(packet, flags, charset)
     packet.write_bytes(flags, IO::ByteFormat::LittleEndian)
-    packet.write_bytes(0x0100_0000_u32, IO::ByteFormat::LittleEndian)
+    packet.write_bytes(__crsql_max_packet_size.to_u32, IO::ByteFormat::LittleEndian)
     packet.write_byte(charset)
     23.times { packet.write_byte(0_u8) }
   end
@@ -238,11 +242,11 @@ class MySql::Connection
 end
 
 class MySql::Driver::ConnectionBuilder
-  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128)
+  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128, @__crsql_max_packet_size : Int32 = 64 * 1024 * 1024)
   end
 
   def build : DB::Connection
-    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size)
+    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size, crsql_max_packet_size: @__crsql_max_packet_size)
   end
 end
 
@@ -257,6 +261,10 @@ class MySql::Driver
     unless size && 0 <= size <= 65535
       raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
     end
-    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size)
+    packet_size = params.fetch("crsql_max_packet_size", "67108864").to_i?
+    unless packet_size && 1024 <= packet_size <= 1_073_741_824
+      raise ArgumentError.new("crsql_max_packet_size must be between 1024 and 1073741824 bytes")
+    end
+    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size, packet_size)
   end
 end
