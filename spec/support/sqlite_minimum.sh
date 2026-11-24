@@ -16,8 +16,8 @@ if actual != expected:
     raise SystemExit("SQLite minimum-version source digest mismatch")
 PY
 if [ "$(uname -s)" = Darwin ]; then
-  cc -O2 -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_THREADSAFE=1 -DHAVE_USLEEP=1 -dynamiclib "$source_file" -o "$output/libsqlite3.dylib" -install_name "$output/libsqlite3.dylib"
+  cc -O2 -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_THREADSAFE=1 -DHAVE_USLEEP=1 -dynamiclib "$source_file" -o "$output/libsqlite3.dylib" -install_name "$output/libsqlite3.dylib"
 else
-  cc -O2 -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_THREADSAFE=1 -DHAVE_USLEEP=1 -fPIC -shared "$source_file" -o "$output/libsqlite3.so" -ldl -lpthread -lm
+  cc -O2 -DSQLITE_ENABLE_JSON1 -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_THREADSAFE=1 -DHAVE_USLEEP=1 -fPIC -shared "$source_file" -o "$output/libsqlite3.so" -ldl -lpthread -lm
   ln -sf libsqlite3.so "$output/libsqlite3.so.0"
 fi

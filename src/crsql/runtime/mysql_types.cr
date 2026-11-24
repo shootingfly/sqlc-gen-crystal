@@ -26,6 +26,20 @@
   record MySql::UnsignedExecResult, rows_affected : Int64, last_insert_id : UInt64
 {% end %}
 
+# Large expression results can use the size-specific blob codes. Their wire
+# format is identical to BLOB; collation still distinguishes text from bytes.
+{% for name in %w(TinyBlob MediumBlob LongBlob) %}
+  struct MySql::Type::{{name.id}}
+    def self.read(packet)
+      packet.read_blob
+    end
+
+    def self.parse(value : ::String)
+      value.to_slice
+    end
+  end
+{% end %}
+
 class MySql::ResultSet
   def read
     mysql_read { |packet, column| __crsql_read_value(packet, column) }

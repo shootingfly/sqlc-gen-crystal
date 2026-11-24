@@ -497,6 +497,41 @@ module Example::SQLiteStore
     end
   end
 
+  struct AuthorStatsRow
+    getter total : Int64
+    getter sum_id : Int64?
+    getter average_id : Float64?
+
+    def initialize(@total : Int64, @sum_id : Int64?, @average_id : Float64?)
+    end
+  end
+
+  struct AuthorExpressionsRow
+    getter id : Int64
+    getter label : String
+    getter bio_length : Int64?
+    getter next_bio : String?
+
+    def initialize(@id : Int64, @label : String, @bio_length : Int64?, @next_bio : String?)
+    end
+  end
+
+  struct AuthorDocumentFieldsRow
+    getter id : Int64
+    getter number_value : Int64?
+    getter text_value : String?
+
+    def initialize(@id : Int64, @number_value : Int64?, @text_value : String?)
+    end
+  end
+
+  struct AuthorDocumentFieldsParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -1471,6 +1506,89 @@ module Example::SQLiteStore
             yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
           nil
+        end
+      end
+    end
+
+    AUTHOR_STATS_SQL = "SELECT COUNT(*) AS total, CAST(SUM(id) AS INTEGER) AS sum_id, CAST(AVG(id) AS REAL) AS average_id FROM authors"
+
+    # Source: "query.sql"
+    def author_stats : AuthorStatsRow
+      __crsql_observe("AuthorStats") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(AUTHOR_STATS_SQL) do |__sqlc_rs|
+            AuthorStatsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(Float64?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_stats? : AuthorStatsRow?
+      __crsql_observe("AuthorStats") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(AUTHOR_STATS_SQL) do |__sqlc_rs|
+            AuthorStatsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(Float64?))
+          end
+        end
+      end
+    end
+
+    AUTHOR_EXPRESSIONS_SQL = "SELECT a.id, COALESCE(a.bio, a.name) AS label,\n  CAST(CASE WHEN a.bio IS NULL THEN NULL ELSE length(a.bio) END AS INTEGER) AS bio_length,\n  CAST(b.bio AS TEXT) AS next_bio\nFROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id"
+
+    # Source: "query.sql"
+    def author_expressions : Array(AuthorExpressionsRow)
+      __crsql_observe("AuthorExpressions") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(AUTHOR_EXPRESSIONS_SQL) do |__sqlc_rs|
+            AuthorExpressionsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_expressions(&) : Nil
+      __crsql_observe("AuthorExpressions") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(AUTHOR_EXPRESSIONS_SQL) do |__sqlc_rs|
+            yield AuthorExpressionsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+          nil
+        end
+      end
+    end
+
+    AUTHOR_DOCUMENT_FIELDS_SQL = "SELECT id, CAST(json_extract(bio, '$.number') AS INTEGER) AS number_value,\n  CAST(json_extract(bio, '$.text') AS TEXT) AS text_value\nFROM authors WHERE id = ?1"
+
+    # Source: "query.sql"
+    def author_document_fields(params : AuthorDocumentFieldsParams) : AuthorDocumentFieldsRow
+      self.author_document_fields(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def author_document_fields?(params : AuthorDocumentFieldsParams) : AuthorDocumentFieldsRow?
+      self.author_document_fields?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def author_document_fields(*, id : Int64) : AuthorDocumentFieldsRow
+      __crsql_observe("AuthorDocumentFields") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(AUTHOR_DOCUMENT_FIELDS_SQL, id) do |__sqlc_rs|
+            AuthorDocumentFieldsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_document_fields?(*, id : Int64) : AuthorDocumentFieldsRow?
+      __crsql_observe("AuthorDocumentFields") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(AUTHOR_DOCUMENT_FIELDS_SQL, id) do |__sqlc_rs|
+            AuthorDocumentFieldsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
         end
       end
     end

@@ -109,6 +109,8 @@ end
 
 ## 类型映射
 
+聚合、条件表达式和文档字段提取应通过显式转换确定结果类型，并在 sqlc 推导过于乐观时使用 `nullable_results` 标记可空结果。示例的 `AuthorStats`、`AuthorExpressions` 和 `AuthorDocumentFields` 验证空集合求和与平均值、条件空值、外连接缺失行及文档缺失路径。`JSON_UNQUOTE(JSON_EXTRACT(...))` 对文档空值返回文本 `"null"`，缺失路径则返回数据库空值；不要与 SQLite 的单路径提取规则混用。见 [表达式测试](../spec/mysql/expressions_spec.cr) 和 [MySQL 文档提取规则](https://dev.mysql.com/doc/refman/8.4/en/json-search-functions.html)。
+
 映射遵循 [crystal-mysql 0.18.0 的二进制协议实现](https://github.com/crystal-lang/crystal-mysql/blob/v0.18.0/src/mysql/types.cr)。可空列自动添加 `?`。
 
 | 数据库类型 | Crystal 类型 |

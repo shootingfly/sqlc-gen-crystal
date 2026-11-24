@@ -302,6 +302,20 @@ end
   record MySql::UnsignedExecResult, rows_affected : Int64, last_insert_id : UInt64
 {% end %}
 
+# Large expression results can use the size-specific blob codes. Their wire
+# format is identical to BLOB; collation still distinguishes text from bytes.
+{% for name in %w(TinyBlob MediumBlob LongBlob) %}
+  struct MySql::Type::{{name.id}}
+    def self.read(packet)
+      packet.read_blob
+    end
+
+    def self.parse(value : ::String)
+      value.to_slice
+    end
+  end
+{% end %}
+
 class MySql::ResultSet
   def read
     mysql_read { |packet, column| __crsql_read_value(packet, column) }
@@ -1570,6 +1584,42 @@ module Example::AlternateMySQLStore
     end
   end
 
+  struct AuthorStatsRow
+    getter total : Int64
+    getter sum_id : Int64?
+    getter average_id : Float64?
+
+    def initialize(@total : Int64, @sum_id : Int64?, @average_id : Float64?)
+    end
+  end
+
+  struct AuthorExpressionsRow
+    getter id : Int64
+    # 作者简介
+    getter label : String
+    getter bio_length : Int64?
+    getter next_bio : String?
+
+    def initialize(@id : Int64, @label : String, @bio_length : Int64?, @next_bio : String?)
+    end
+  end
+
+  struct AuthorDocumentFieldsRow
+    getter id : Int64
+    getter number_value : Int64?
+    getter text_value : String?
+
+    def initialize(@id : Int64, @number_value : Int64?, @text_value : String?)
+    end
+  end
+
+  struct AuthorDocumentFieldsParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -2681,6 +2731,89 @@ module Example::AlternateMySQLStore
       __crsql_observe("IgnoreAuthor") do
         __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(IGNORE_AUTHOR_SQL, id, name)
+        end
+      end
+    end
+
+    AUTHOR_STATS_SQL = "SELECT COUNT(*) AS total, CAST(SUM(id) AS SIGNED) AS sum_id, CAST(AVG(id) AS DOUBLE) AS average_id FROM authors"
+
+    # Source: "query.sql"
+    def author_stats : AuthorStatsRow
+      __crsql_observe("AuthorStats") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(AUTHOR_STATS_SQL) do |__sqlc_rs|
+            AuthorStatsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(Float64?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_stats? : AuthorStatsRow?
+      __crsql_observe("AuthorStats") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(AUTHOR_STATS_SQL) do |__sqlc_rs|
+            AuthorStatsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(Float64?))
+          end
+        end
+      end
+    end
+
+    AUTHOR_EXPRESSIONS_SQL = "SELECT a.id, COALESCE(a.bio, a.name) AS label,\n  CAST(CASE WHEN a.bio IS NULL THEN NULL ELSE CHAR_LENGTH(a.bio) END AS SIGNED) AS bio_length,\n  CAST(b.bio AS CHAR) AS next_bio\nFROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id"
+
+    # Source: "query.sql"
+    def author_expressions : Array(AuthorExpressionsRow)
+      __crsql_observe("AuthorExpressions") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_all(AUTHOR_EXPRESSIONS_SQL) do |__sqlc_rs|
+            AuthorExpressionsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_expressions(&) : Nil
+      __crsql_observe("AuthorExpressions") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_each(AUTHOR_EXPRESSIONS_SQL) do |__sqlc_rs|
+            yield AuthorExpressionsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+          nil
+        end
+      end
+    end
+
+    AUTHOR_DOCUMENT_FIELDS_SQL = "SELECT id, CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.number')) AS SIGNED) AS number_value,\n  CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.text')) AS CHAR) AS text_value\nFROM authors WHERE id = ?"
+
+    # Source: "query.sql"
+    def author_document_fields(params : AuthorDocumentFieldsParams) : AuthorDocumentFieldsRow
+      self.author_document_fields(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def author_document_fields?(params : AuthorDocumentFieldsParams) : AuthorDocumentFieldsRow?
+      self.author_document_fields?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def author_document_fields(*, id : Int64) : AuthorDocumentFieldsRow
+      __crsql_observe("AuthorDocumentFields") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(AUTHOR_DOCUMENT_FIELDS_SQL, id) do |__sqlc_rs|
+            AuthorDocumentFieldsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def author_document_fields?(*, id : Int64) : AuthorDocumentFieldsRow?
+      __crsql_observe("AuthorDocumentFields") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(AUTHOR_DOCUMENT_FIELDS_SQL, id) do |__sqlc_rs|
+            AuthorDocumentFieldsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
+          end
         end
       end
     end
