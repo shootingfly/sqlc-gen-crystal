@@ -722,10 +722,17 @@ class MySql::TextResultSet
     if @first_byte == 0xfe && row_packet.__crsql_remaining < 8
       @eof_reached = true
       return false
+    elsif @first_byte == 0xff
+      # An error terminates the result; there is no subsequent end packet.
+      @eof_reached = true
+      @conn.handle_err_packet(row_packet)
     end
     @column_index = 0
     @first_row_packet = true
     true
+  rescue error
+    @eof_reached = true
+    raise error
   end
 end
 
