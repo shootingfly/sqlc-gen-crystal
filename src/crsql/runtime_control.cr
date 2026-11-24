@@ -82,6 +82,9 @@ module CrSQL::RuntimeControl
         ensure
           unless transaction.closed?
             begin
+              if transaction.connection.closed? && !rollback
+                raise DB::Error.new("SQLite transaction connection was discarded")
+              end
               rollback ? transaction.rollback : transaction.commit
             rescue completion_error
               # COMMIT errors happen after the user's block. Release the

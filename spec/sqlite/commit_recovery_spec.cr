@@ -20,7 +20,64 @@ private class SQLiteRollbackFailureConnection < SQLite3::Connection
   end
 end
 
+private class SQLiteSavepointRollbackFailureConnection < SQLite3::Connection
+  def perform_rollback_savepoint(name)
+    raise DB::Error.new("injected savepoint rollback failure")
+  end
+end
+
 describe "SQLite commit failure recovery" do
+  {false, true}.each do |manual|
+    it "lets outer transactions unwind safely after nested cleanup discards the connection (manual=#{manual})" do
+      connection = SQLiteSavepointRollbackFailureConnection.new(DB::Connection::Options.new, SQLite3::Connection::Options.new)
+      begin
+        original = ArgumentError.new("nested block error")
+        run = ->(queries : Example::SQLiteStore::Queries) do
+          queries.transaction { raise original }
+        end
+        error = expect_raises(ArgumentError, "nested block error") do
+          if manual
+            connection.transaction { |tx| run.call(Example::SQLiteStore::Queries.new(tx)) }
+          else
+            Example::SQLiteStore::Queries.new(connection).transaction { |tx| run.call(tx) }
+          end
+        end
+        error.should be(original)
+        connection.closed?.should be_true
+      ensure
+        connection.close unless connection.closed?
+      end
+    end
+  end
+
+  {:generated, :manual_root, :manual_savepoint}.each do |context|
+    it "rejects an outer commit when its block caught a nested cleanup failure (context=#{context})" do
+      connection = SQLiteSavepointRollbackFailureConnection.new(DB::Connection::Options.new, SQLite3::Connection::Options.new)
+      begin
+        run = ->(outer : Example::SQLiteStore::Queries) do
+          expect_raises(ArgumentError, "nested block error") do
+            outer.transaction { raise ArgumentError.new("nested block error") }
+          end
+        end
+        expect_raises(DB::Error, /connection was discarded/) do
+          case context
+          when :generated
+            Example::SQLiteStore::Queries.new(connection).transaction { |outer| run.call(outer) }
+          when :manual_root
+            connection.transaction { |outer| run.call(Example::SQLiteStore::Queries.new(outer)) }
+          else
+            connection.transaction do |outer|
+              outer.transaction { |nested| run.call(Example::SQLiteStore::Queries.new(nested)) }
+            end
+          end
+        end
+        connection.closed?.should be_true
+      ensure
+        connection.close unless connection.closed?
+      end
+    end
+  end
+
   {false, true}.each do |commit_failure|
     it "discards a connection when rollback fails and preserves the original error (commit=#{commit_failure})" do
       connection = SQLiteRollbackFailureConnection.new(DB::Connection::Options.new, SQLite3::Connection::Options.new(foreign_keys: "on"))
