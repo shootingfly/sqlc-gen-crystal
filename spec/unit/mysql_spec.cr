@@ -8,7 +8,7 @@ describe "MySQL generation" do
     source.should_not contain("pg_catalog")
     source.should_not contain("PostgreSQL")
     source.should contain("max_execution_time")
-    source.should contain("yield @db")
+    source.should_not contain("return yield @db")
   end
 
   it "maps binary protocol types and preserves nullable values" do

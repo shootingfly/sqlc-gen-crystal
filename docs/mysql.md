@@ -57,6 +57,14 @@ controlled.list_authors
 
 原生规则见 [MySQL 执行时限](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_max_execution_time)、[取消语句](https://dev.mysql.com/doc/refman/8.4/en/kill.html) 和 [超时计数](https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html#statvar_Max_execution_time_exceeded)。行为验证见 [执行控制测试](../spec/mysql/control_spec.cr)。
 
+## 断线与结果不确定
+
+所有生成的 MySQL 方法都在借出的实际连接上直接执行，不使用连接池的语句重放机制，包括未配置超时或取消的普通方法。读取也不隐式重放，因为查询可能调用有副作用的存储函数。事务仍使用调用方的原连接；普通方法不会因此额外开启事务或执行配置语句。
+
+服务器已经提交、成功回包在途中丢失时，方法保留原始 `DB::ConnectionLost`，不会再次执行同一语句。此时不能仅凭断线错误判断写入未发生；调用方应通过业务编号等手段核对结果，再决定是否重试。观测回调只报告一次失败。丢失连接被丢弃后，连接池可为后续方法创建新连接。
+
+这一约定适用于生成方法；直接使用驱动的 `db.exec`、`db.query` 仍遵循驱动和连接池自己的行为。真实服务器测试会先收到提交成功的回包，再将其丢弃并断开客户端，验证四种写入返回方式都只执行一次，见 [回包丢失测试](../spec/mysql/replay_spec.cr)。
+
 ## 连接认证限制
 
 生成代码携带针对 `crystal-mysql` 0.18.x 的认证适配，支持 `caching_sha2_password` 的首次完整认证、缓存认证及认证插件切换，也保留 `mysql_native_password` 兼容。应用仍只需依赖 MySQL 驱动，无需在运行时依赖 crsql 或 Go。适配会替换驱动的连接构造方法；导入生成代码后，常规 `DB.open("mysql://...")` 也使用该认证流程。
