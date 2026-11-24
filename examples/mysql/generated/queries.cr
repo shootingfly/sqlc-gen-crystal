@@ -29,6 +29,13 @@ class MySql::Connection
     MySql::Connection.new(@options, mysql_options, crsql_auth: true)
   end
 
+  def __crsql_require_utc : Nil
+    zone = query_one("SELECT @@session.time_zone", as: String)
+    unless zone == "+00:00"
+      raise DB::Error.new("MySQL temporal queries require session time_zone = '+00:00'; restore it before using generated queries")
+    end
+  end
+
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
   def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool)
@@ -104,6 +111,9 @@ class MySql::Connection
         packet.write_byte(0_u8)
       end
       __crsql_finish_auth(plugin, password, nonce, secure)
+      # The driver interprets binary calendar fields as UTC. TIMESTAMP must use
+      # the same session zone or the server silently shifts the stored instant.
+      unprepared.exec("SET SESSION time_zone = '+00:00'")
     rescue error
       begin
         @socket.close
@@ -800,6 +810,34 @@ module Example::MySQLStore
     end
   end
 
+  struct InsertTemporalValueParams
+    getter id : Int64
+    # 发生时间
+    getter moment : Time
+    # 本地时间
+    getter wall_clock : Time
+
+    def initialize(@id : Int64, @moment : Time, @wall_clock : Time)
+    end
+  end
+
+  struct GetTemporalValueRow
+    # 发生时间
+    getter moment : Time
+    # 本地时间
+    getter wall_clock : Time
+
+    def initialize(@moment : Time, @wall_clock : Time)
+    end
+  end
+
+  struct GetTemporalValueParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -899,10 +937,16 @@ module Example::MySQLStore
       end
     end
 
-    private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, &block : (DB::Database | DB::Connection) -> U) : U forall U
-      return yield @db unless @statement_timeout_ms || cancellation
+    private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      return yield @db unless @statement_timeout_ms || cancellation || temporal
       __crsql_with_connection do |connection|
-        MySQLQueryControl.run(connection.as(MySql::Connection), @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+        mysql = connection.as(MySql::Connection)
+        mysql.__crsql_require_utc if temporal
+        if @statement_timeout_ms || cancellation
+          MySQLQueryControl.run(mysql, @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+        else
+          yield connection
+        end
       end
     end
 
@@ -1184,7 +1228,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def insert_types(*, id : Int64, tiny : Int8, small : Int16, medium : Int32, regular : Int32, large : Int64, single_value : Float32, double_value : Float64, amount : Float64, flag : Int8, payload : Bytes, day : Time, moment : Time, duration : Time::Span, status : String, tags : String) : Nil
       __crsql_observe("InsertTypes") do
-        __crsql_execute(read_only: false) do |__crsql_executor|
+        __crsql_execute(read_only: false, temporal: true) do |__crsql_executor|
           __crsql_executor.exec(INSERT_TYPES_SQL, id, tiny, small, medium, regular, large, single_value, double_value, amount, flag, payload, day, moment, duration, status, tags)
           nil
         end
@@ -1206,7 +1250,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_types(*, id : Int64) : TypeValuesRow
       __crsql_observe("GetTypes") do
-        __crsql_execute(read_only: true) do |__crsql_executor|
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_TYPES_SQL, id) do |__sqlc_rs|
             TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
           end
@@ -1217,7 +1261,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_types?(*, id : Int64) : TypeValuesRow?
       __crsql_observe("GetTypes") do
-        __crsql_execute(read_only: true) do |__crsql_executor|
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_TYPES_SQL, id) do |__sqlc_rs|
             TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
           end
@@ -1508,7 +1552,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_moment(*, moment : Time) : EchoMomentRow
       __crsql_observe("EchoMoment") do
-        __crsql_execute(read_only: true) do |__crsql_executor|
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
           __crsql_executor.query_one(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
             EchoMomentRow.new(__sqlc_rs.read(Time))
           end
@@ -1519,7 +1563,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_moment?(*, moment : Time) : EchoMomentRow?
       __crsql_observe("EchoMoment") do
-        __crsql_execute(read_only: true) do |__crsql_executor|
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
           __crsql_executor.query_one?(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
             EchoMomentRow.new(__sqlc_rs.read(Time))
           end
@@ -1594,6 +1638,57 @@ module Example::MySQLStore
         __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(SLOW_COUNT_SQL) do |__sqlc_rs|
             SlowCountRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    INSERT_TEMPORAL_VALUE_SQL = "INSERT INTO temporal_values (id, moment, wall_clock) VALUES (?, ?, ?)"
+
+    # Source: "query.sql"
+    def insert_temporal_value(params : InsertTemporalValueParams) : Nil
+      self.insert_temporal_value(id: params.id, moment: params.moment, wall_clock: params.wall_clock)
+    end
+
+    # Source: "query.sql"
+    def insert_temporal_value(*, id : Int64, moment : Time, wall_clock : Time) : Nil
+      __crsql_observe("InsertTemporalValue") do
+        __crsql_execute(read_only: false, temporal: true) do |__crsql_executor|
+          __crsql_executor.exec(INSERT_TEMPORAL_VALUE_SQL, id, moment, wall_clock)
+          nil
+        end
+      end
+    end
+
+    GET_TEMPORAL_VALUE_SQL = "SELECT moment, wall_clock FROM temporal_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_temporal_value(params : GetTemporalValueParams) : GetTemporalValueRow
+      self.get_temporal_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_temporal_value?(params : GetTemporalValueParams) : GetTemporalValueRow?
+      self.get_temporal_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_temporal_value(*, id : Int64) : GetTemporalValueRow
+      __crsql_observe("GetTemporalValue") do
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
+          __crsql_executor.query_one(GET_TEMPORAL_VALUE_SQL, id) do |__sqlc_rs|
+            GetTemporalValueRow.new(__sqlc_rs.read(Time), __sqlc_rs.read(Time))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_temporal_value?(*, id : Int64) : GetTemporalValueRow?
+      __crsql_observe("GetTemporalValue") do
+        __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
+          __crsql_executor.query_one?(GET_TEMPORAL_VALUE_SQL, id) do |__sqlc_rs|
+            GetTemporalValueRow.new(__sqlc_rs.read(Time), __sqlc_rs.read(Time))
           end
         end
       end

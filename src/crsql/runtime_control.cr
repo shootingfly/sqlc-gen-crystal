@@ -24,10 +24,16 @@ module CrSQL::RuntimeControl
   CRYSTAL
 
   MYSQL_EXECUTE = <<-'CRYSTAL'
-      private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, &block : (DB::Database | DB::Connection) -> U) : U forall U
-        return yield @db unless @statement_timeout_ms || cancellation
+      private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        return yield @db unless @statement_timeout_ms || cancellation || temporal
         __crsql_with_connection do |connection|
-          MySQLQueryControl.run(connection.as(MySql::Connection), @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+          mysql = connection.as(MySql::Connection)
+          mysql.__crsql_require_utc if temporal
+          if @statement_timeout_ms || cancellation
+            MySQLQueryControl.run(mysql, @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+          else
+            yield connection
+          end
         end
       end
 

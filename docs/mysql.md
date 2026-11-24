@@ -94,6 +94,14 @@ end
 
 MySQL 的 `boolean` 是 `tinyint` 别名，sqlc 通常报告为 `tinyint`，因此生成 `Int8`，与驱动读取结果一致。如需 `Bool`，使用类型覆盖和转换器。
 
+## 日期时间与会话时区
+
+生成代码使用驱动的统一世界时约定，新建连接认证后会设置 `SET SESSION time_zone = '+00:00'`，包括普通 `DB.open` 建立的 MySQL 连接。该设置只影响新建连接，不改变服务器全局配置。其他客户端可以使用不同会话时区，`TIMESTAMP` 仍表示同一真实时间点；`DATETIME` 则保留不随会话时区转换的日历字段，生成器把这些字段解释为统一世界时。
+
+包含原生 `DATE`、`DATETIME`、`TIMESTAMP` 参数或结果的生成方法，会在实际执行连接检查会话时区必须为 `+00:00`，事务仍使用原连接。调用方手动改过时区或传入旧连接时，方法明确报错；请先自行恢复该会话设置。生成方法不会偷偷修改调用方的现有时区。非日期时间查询不增加这次检查。
+
+跨时区输入的 `Time` 会先转换为统一世界时再绑定。若业务需要保留不带时区的本地日历时间，应使用明确的文本格式与转换器，避免把本地字段误当成真实时间点。行为依据 [MySQL 官方时区规则](https://dev.mysql.com/doc/refman/8.4/en/time-zone-support.html)，实库验证见 [跨客户端时区测试](../spec/mysql/time_zone_spec.cr)。
+
 ## 精确数值策略
 
 `decimal`、`numeric` 默认在生成阶段报错，参数和结果列都适用。当前驱动会先将它们解析为 `Float64`，生成器无法在解析后恢复十进制精度。
@@ -146,6 +154,6 @@ make check
 
 已在 MySQL 8.4.5、9.3.0 和 crystal-mysql 0.18.0 上通过实库验证。完整认证测试需要额外设置 `MYSQL_TLS_DIR` 指向通过 `sh spec/support/mysql_tls.sh /tmp/crsql-test-tls` 创建的临时证书目录；服务器须使用其中的服务器证书。若测试认证的服务器不同于基本查询测试服务器，可设置 `MYSQL_AUTH_ADMIN_URL`。认证测试会创建并清理临时账号，因此管理连接须有创建账号和授权权限。
 
-测试会删除测试库中 `authors`、`type_values`、`exact_values` 和 `native_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
+测试会删除测试库中 `authors`、`type_values`、`exact_values` 、`native_values` 和 `temporal_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 
 动态列表约定依据 [sqlc 官方宏文档](https://docs.sqlc.dev/en/latest/reference/macros.html)，执行注解见 [sqlc 官方查询注解](https://docs.sqlc.dev/en/latest/reference/query-annotations.html)。

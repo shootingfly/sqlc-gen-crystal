@@ -217,7 +217,16 @@ module CrSQL
     end
 
     private def execution_call(query)
-      @request.settings.engine == "mysql" ? "__crsql_execute(read_only: #{SQL.read_only?(query.text)})" : "__crsql_execute"
+      return "__crsql_execute" unless @request.settings.engine == "mysql"
+      columns = query.columns + query.params.map(&.column)
+      temporal = columns.any? do |column|
+        if origin = column.embed_table
+          catalog_table(origin).try(&.columns.any? { |field| %w(date datetime timestamp).includes?(field.type.name.downcase) }) || false
+        else
+          %w(date datetime timestamp).includes?(column.type.name.downcase)
+        end
+      end
+      "__crsql_execute(read_only: #{SQL.read_only?(query.text)}#{temporal ? ", temporal: true" : ""})"
     end
 
     private def emit_observed_method(io, query, name, signature, return_type, &)
