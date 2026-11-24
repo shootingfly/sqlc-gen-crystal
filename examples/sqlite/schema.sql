@@ -17,3 +17,13 @@ CREATE TABLE type_values (
 );
 
 CREATE TABLE work_values (value integer NOT NULL PRIMARY KEY);
+
+CREATE TABLE calendar_values (
+  id integer NOT NULL PRIMARY KEY,
+  upper_datetime DATETIME NOT NULL,
+  mixed_datetime DateTime NOT NULL,
+  lower_datetime datetime NOT NULL,
+  upper_timestamp TIMESTAMP NOT NULL,
+  mixed_timestamp TimeStamp NOT NULL,
+  optional_datetime DATETIME
+);

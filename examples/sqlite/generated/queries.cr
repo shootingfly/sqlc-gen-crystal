@@ -340,6 +340,39 @@ module Example::SQLiteStore
     end
   end
 
+  struct InsertCalendarValueParams
+    getter id : Int64
+    getter upper_datetime : Time
+    getter mixed_datetime : Time
+    getter lower_datetime : Time
+    getter upper_timestamp : Time
+    getter mixed_timestamp : Time
+    getter optional_datetime : Time?
+
+    def initialize(@id : Int64, @upper_datetime : Time, @mixed_datetime : Time, @lower_datetime : Time, @upper_timestamp : Time, @mixed_timestamp : Time, @optional_datetime : Time?)
+    end
+  end
+
+  struct CalendarValuesRow
+    getter id : Int64
+    getter upper_datetime : Time
+    getter mixed_datetime : Time
+    getter lower_datetime : Time
+    getter upper_timestamp : Time
+    getter mixed_timestamp : Time
+    getter optional_datetime : Time?
+
+    def initialize(@id : Int64, @upper_datetime : Time, @mixed_datetime : Time, @lower_datetime : Time, @upper_timestamp : Time, @mixed_timestamp : Time, @optional_datetime : Time?)
+    end
+  end
+
+  struct GetCalendarValueParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -1127,6 +1160,57 @@ module Example::SQLiteStore
             yield StreamSequenceRow.new(__sqlc_rs.read(Int64))
           end
           nil
+        end
+      end
+    end
+
+    INSERT_CALENDAR_VALUE_SQL = "INSERT INTO calendar_values (id, upper_datetime, mixed_datetime, lower_datetime, upper_timestamp, mixed_timestamp, optional_datetime)\nVALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+
+    # Source: "query.sql"
+    def insert_calendar_value(params : InsertCalendarValueParams) : Nil
+      self.insert_calendar_value(id: params.id, upper_datetime: params.upper_datetime, mixed_datetime: params.mixed_datetime, lower_datetime: params.lower_datetime, upper_timestamp: params.upper_timestamp, mixed_timestamp: params.mixed_timestamp, optional_datetime: params.optional_datetime)
+    end
+
+    # Source: "query.sql"
+    def insert_calendar_value(*, id : Int64, upper_datetime : Time, mixed_datetime : Time, lower_datetime : Time, upper_timestamp : Time, mixed_timestamp : Time, optional_datetime : Time?) : Nil
+      __crsql_observe("InsertCalendarValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(INSERT_CALENDAR_VALUE_SQL, id, SQLiteTimeConverter.to_db(upper_datetime), SQLiteTimeConverter.to_db(mixed_datetime), SQLiteTimeConverter.to_db(lower_datetime), SQLiteTimeConverter.to_db(upper_timestamp), SQLiteTimeConverter.to_db(mixed_timestamp), __crsql_to_db(optional_datetime, SQLiteTimeConverter))
+          nil
+        end
+      end
+    end
+
+    GET_CALENDAR_VALUE_SQL = "SELECT id, upper_datetime, mixed_datetime, lower_datetime, upper_timestamp, mixed_timestamp, optional_datetime FROM calendar_values WHERE id = ?1"
+
+    # Source: "query.sql"
+    def get_calendar_value(params : GetCalendarValueParams) : CalendarValuesRow
+      self.get_calendar_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_calendar_value?(params : GetCalendarValueParams) : CalendarValuesRow?
+      self.get_calendar_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_calendar_value(*, id : Int64) : CalendarValuesRow
+      __crsql_observe("GetCalendarValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_CALENDAR_VALUE_SQL, id) do |__sqlc_rs|
+            CalendarValuesRow.new(__sqlc_rs.read(Int64), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), SQLiteTimeConverter))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_calendar_value?(*, id : Int64) : CalendarValuesRow?
+      __crsql_observe("GetCalendarValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_CALENDAR_VALUE_SQL, id) do |__sqlc_rs|
+            CalendarValuesRow.new(__sqlc_rs.read(Int64), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), SQLiteTimeConverter))
+          end
         end
       end
     end
