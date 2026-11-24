@@ -107,6 +107,17 @@ sql:
           overrides:
             - db_type: decimal
               crystal_type: Float64
+      - plugin: crystal
+        out: examples/mysql/generated/alternate
+        options:
+          module: Example::AlternateMySQLStore
+          emit_table_models: true
+          emit_params_struct: true
+          nullable_results:
+            GetOptionalAmount: [amount]
+          overrides:
+            - db_type: decimal
+              crystal_type: Float64
   - engine: sqlite
     schema: examples/sqlite/schema.sql
     queries: examples/sqlite/query.sql
@@ -115,6 +126,16 @@ sql:
         out: examples/sqlite/generated
         options:
           module: Example::SQLiteStore
+          emit_table_models: true
+          emit_params_struct: true
+          sqlite_time_precision: nanoseconds
+          nullable_results:
+            GetOptionalText: [value]
+            GetAuthorWithOptionalTypes: [value]
+      - plugin: crystal
+        out: examples/sqlite/generated/alternate
+        options:
+          module: Example::AlternateSQLiteStore
           emit_table_models: true
           emit_params_struct: true
           sqlite_time_precision: nanoseconds

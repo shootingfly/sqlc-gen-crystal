@@ -16,6 +16,7 @@ jobs:
     strategy:
       matrix:
         mysql: ["8.4", "9.3"]
+        dependencies: [locked, compatible]
     services:
       postgres:
         image: postgres:16
@@ -45,7 +46,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libgmp-dev libpcre2-dev postgresql-client default-mysql-client libsqlite3-dev
-          shards install --frozen
+          if [ "${{ matrix.dependencies }}" = locked ]; then
+            shards install --frozen
+          else
+            shards update db mysql sqlite3
+          fi
+          shards list
       - name: Unit and command tests
         run: make test
       - name: Create disposable MySQL certificates
@@ -89,4 +95,14 @@ jobs:
       - name: Check formatting and generated output
         run: |
           make check
-          git diff --exit-code
+          git diff --exit-code -- . ':!shard.lock'
+          if [ "${{ matrix.dependencies }}" = locked ]; then git diff --exit-code -- shard.lock; fi
+      - name: Test minimum supported SQLite
+        if: matrix.mysql == '8.4'
+        run: |
+          sqlite_dir=$(mktemp -d)
+          sh spec/support/sqlite_minimum.sh "$sqlite_dir"
+          export LIBRARY_PATH="$sqlite_dir${LIBRARY_PATH:+:$LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="$sqlite_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          crystal eval 'require "sqlite3"; version = String.new(LibSQLite3.libversion); abort "Expected SQLite 3.35.0, got #{version}" unless version == "3.35.0"; puts "SQLite #{version}"'
+          crystal spec spec/sqlite
