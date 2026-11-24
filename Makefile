@@ -1,4 +1,4 @@
-.PHONY: build generate test integration integration-mysql check clean
+.PHONY: build generate test integration integration-mysql integration-sqlite check clean
 
 build:
 	mkdir -p bin
@@ -16,8 +16,11 @@ integration: generate
 integration-mysql: generate
 	crystal spec spec/mysql
 
+integration-sqlite: generate
+	crystal spec spec/sqlite
+
 check: test
-	crystal tool format --check src spec examples/postgresql examples/mysql
+	crystal tool format --check src spec examples/postgresql examples/mysql examples/sqlite
 	bin/crsql check
 
 clean:

@@ -1,0 +1,66 @@
+# SQLite 支持
+
+初始化项目：
+
+```sh
+crsql init --engine sqlite --module App::Store
+```
+
+应用的 `shard.yml` 添加驱动，再运行 `shards install` 和 `crsql generate`：
+
+```yaml
+dependencies:
+  sqlite3:
+    github: crystal-lang/crystal-sqlite3
+    version: ~> 0.24.0
+```
+
+现有项目在 `sqlc.yaml` 中设置 `engine: sqlite`。系统需要 SQLite 动态库；使用 `RETURNING` 时 SQLite 版本至少为 3.35。完整配置和生成结果见 [SQLite 示例](../examples/sqlite)。应用运行时不依赖 sqlc 或 Go。
+
+```crystal
+require "./src/db/queries"
+
+App::Store.open("sqlite3:./app.db") do |queries|
+  author = queries.create_author(name: "Ada", bio: nil)
+  puts queries.get_author(id: author.id).name
+end
+```
+
+支持 `:one`、`:many`、`:exec`、`:execrows`、`:execresult`、`:execlastid`。`:one` 和可空方法都会检查多行结果。`:execlastid` 返回 `Int64` 最后插入行号；对于未使用整数主键的表或不插入行的语句，应按 SQLite 自身的最后插入行号语义使用。
+
+支持参数记录、表结果结构、重命名、类型覆盖、转换器、查询观察器、逐行读取和事务。传入 `DB::Transaction` 时使用其连接；嵌套事务使用驱动的保存点。`:copyfrom` 不适用；传入非空 `statement_timeout` 会报错。连接的 `busy_timeout` 是等待数据库锁的时间，与语句执行超时不同。
+
+`sqlc.slice` 展开为独立占位符，空列表报错。支持多个列表及重复编号参数，例如两个位置共用同一个 `?3`。展开时按出现位置绑定参数，不会把字符串、注释或标识符中的问号识别成参数。参数数量限制由链接的 SQLite 库检查。
+
+## 类型映射
+
+映射依据 [Crystal SQLite 驱动源码](https://github.com/crystal-lang/crystal-sqlite3/blob/v0.24.0/src/sqlite3/result_set.cr) 和 [SQLite 官方类型说明](https://www.sqlite.org/datatype3.html)。可空列自动添加 `?`。
+
+| 声明类型 | Crystal 类型 |
+| --- | --- |
+| `integer`、`int`、`smallint`、`bigint` 等整数声明 | `Int64` |
+| `real`、`float`、`double` | `Float64` |
+| `text`、`varchar`、`char` 等文本声明 | `String` |
+| `blob` | `Bytes` |
+| `bool`、`boolean` | `Bool`，驱动将整数零转换为假，其他整数转换为真 |
+| `date` | `String` |
+| `datetime`、`timestamp` | `Time`，要求存储为驱动支持的完整日期时间字符串 |
+
+SQLite 按实际值决定存储类型。生成器根据声明产生静态类型，读取时校验实际值；例如整数列中存入文本会报类型错误。请使存储内容与声明保持一致，或在查询中显式转换。字段类型列表并不意味着 SQLite 会强制执行这些声明。
+
+`numeric`、`decimal` 的实际值可能是整数或浮点数，默认明确报错。需要按查询语义显式 `CAST(value AS REAL)` 或 `CAST(value AS TEXT)`，或者配置与实际存储一致的 `db_read_type` 和转换器。未知类型、无明确类型的列和数组同样默认报错。
+
+`date` 保留字符串，避免将纯日期交给要求完整日期时间的驱动解析器。`datetime`、`timestamp` 使用驱动的时间读写方式；驱动写入时间时使用毫秒精度，更高精度会被截断。需要保留其他时间格式或精度时，使用字符串读取和自定义转换器。
+
+## 验证
+
+```sh
+make test
+make generate
+make integration-sqlite
+make check
+```
+
+SQLite 测试为每个用例创建独立内存数据库，不需要配置数据库账号或文件，也不会接触业务数据库。自动检查会安装 SQLite 开发库并执行实库测试。
+
+查询写法依据 [sqlc 的 SQLite 官方入门](https://docs.sqlc.dev/en/latest/tutorials/getting-started-sqlite.html)。

@@ -41,7 +41,7 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libgmp-dev libpcre2-dev postgresql-client default-mysql-client
+          sudo apt-get install -y libssl-dev libgmp-dev libpcre2-dev postgresql-client default-mysql-client libsqlite3-dev
           shards install --frozen
       - name: Unit and command tests
         run: make test
@@ -71,6 +71,7 @@ jobs:
         run: |
           make integration
           make integration-mysql
+          make integration-sqlite
       - name: Check formatting and generated output
         run: |
           make check

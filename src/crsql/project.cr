@@ -51,11 +51,20 @@ module CrSQL
       UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id);
       SQL
 
+    SQLITE_SCHEMA = <<-SQL
+      CREATE TABLE authors (
+        id integer NOT NULL PRIMARY KEY,
+        name text NOT NULL,
+        bio text
+      );
+      SQL
+    SQLITE_QUERIES = QUERIES
+
     def initialize(@directory : String, @output : IO, @error : IO, @executable : String)
     end
 
     def init(module_name : String, engine : String = "postgresql")
-      raise Error.new("Unsupported engine #{engine.inspect}") unless %w(postgresql mysql).includes?(engine)
+      raise Error.new("Unsupported engine #{engine.inspect}") unless %w(postgresql mysql sqlite).includes?(engine)
       Names.validate_module(module_name)
       if existing = CONFIG_NAMES.find { |name| present?(File.join(@directory, name)) }
         raise Error.new("#{existing} already exists; edit it or run crsql generate")
@@ -73,10 +82,10 @@ module CrSQL
       end
       sample = !present?(schema) && !present?(queries)
       Dir.mkdir_p(db)
-      create_unless_present(schema, sample ? (engine == "mysql" ? MYSQL_SCHEMA : SCHEMA) : "-- Add your database schema here.")
-      create_unless_present(queries, sample ? (engine == "mysql" ? MYSQL_QUERIES : QUERIES) : "-- Add named queries here, for example: -- name: GetAuthor :one")
+      create_unless_present(schema, sample ? {"postgresql" => SCHEMA, "mysql" => MYSQL_SCHEMA, "sqlite" => SQLITE_SCHEMA}[engine] : "-- Add your database schema here.")
+      create_unless_present(queries, sample ? {"postgresql" => QUERIES, "mysql" => MYSQL_QUERIES, "sqlite" => SQLITE_QUERIES}[engine] : "-- Add named queries here, for example: -- name: GetAuthor :one")
       create_unless_present(File.join(@directory, "sqlc.yaml"), config(module_name, engine))
-      @output.puts "Next: add the #{engine == "mysql" ? "mysql" : "pg"} driver to shard.yml, then run crsql generate."
+      @output.puts "Next: add the #{{"postgresql" => "pg", "mysql" => "mysql", "sqlite" => "sqlite3"}[engine]} driver to shard.yml, then run crsql generate."
     end
 
     def generate(file : String?) : Int32
