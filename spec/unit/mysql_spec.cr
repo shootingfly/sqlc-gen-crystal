@@ -22,32 +22,42 @@ describe "MySQL generation" do
     end
   end
 
-  it "rejects implicit decimal precision loss for nullable and non-null columns" do
+  it "maps nullable and required decimals to exact values without floating-point conversion" do
     mapper = CrSQL::TypeMapper.new(engine: "mysql")
     %w(decimal numeric).each do |type|
       {false, true}.each do |not_null|
         column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{type.to_json}},"not_null":#{not_null}}))
-        expect_raises(CrSQL::Error, /explicit Float64 override/) { mapper.map(column) }
-        expect_raises(CrSQL::Error, /explicit Float64 override/) { mapper.bind(column, "amount") }
+        mapper.map(column).should eq(not_null ? "BigDecimal" : "BigDecimal?")
+        mapper.raw_type(column).should eq("String")
+        mapper.bind(column, "amount").should contain("MySql::DecimalValue.wrap")
       end
     end
   end
 
-  it "requires explicit consent for floating-point decimal overrides and converters" do
+  it "keeps explicit floating-point overrides and permits exact text and custom converters" do
     column = CrSQL::Protocol::Column.from_json(%({"type":{"name":"decimal"}}))
     options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"Float64"}]}))
-    CrSQL::TypeMapper.new(options, engine: "mysql").map(column).should eq("Float64?")
-    options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"Amount","converter":"AmountConverter","db_read_type":"Float64"}]}))
-    CrSQL::TypeMapper.new(options, engine: "mysql").map(column).should eq("Amount?")
+    mapper = CrSQL::TypeMapper.new(options, engine: "mysql")
+    mapper.map(column).should eq("Float64?")
+    mapper.raw_type(column).should eq("Float64")
     options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"Amount","converter":"AmountConverter"}]}))
-    expect_raises(CrSQL::Error, /explicitly configure Float64/) { CrSQL::TypeMapper.new(options, engine: "mysql").map(column) }
-    options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"String","db_read_type":"String"}]}))
-    expect_raises(CrSQL::Error, /cast to CHAR/) { CrSQL::TypeMapper.new(options, engine: "mysql").map(column) }
+    mapper = CrSQL::TypeMapper.new(options, engine: "mysql")
+    mapper.map(column).should eq("Amount?")
+    mapper.raw_type(column).should eq("String")
+    options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"String"}]}))
+    mapper = CrSQL::TypeMapper.new(options, engine: "mysql")
+    mapper.map(column).should eq("String?")
+    mapper.bind(column, "amount").should eq("MySql::DecimalValue.wrap(amount)")
+    options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"decimal","crystal_type":"Bytes","db_read_type":"Bytes"}]}))
+    expect_raises(CrSQL::Error, /String .*explicit Float64/) { CrSQL::TypeMapper.new(options, engine: "mysql").map(column) }
   end
 
-  it "reports the query source when a decimal result has no precision policy" do
-    request = request_with(%([{"name":"Amount","filename":"amounts.sql","cmd":":one","text":"SELECT amount FROM records","columns":[{"name":"amount","type":{"name":"decimal"},"not_null":true}]}]), engine: "mysql")
-    expect_raises(CrSQL::Error, /amounts.sql: query Amount: MySQL DECIMAL/) { CrSQL.generate(request) }
+  it "includes the standard decimal library only when exact numeric objects are generated" do
+    source = generated_source(request_with(%([{"name":"Amount","cmd":":one","text":"SELECT amount FROM records","columns":[{"name":"amount","type":{"name":"decimal"},"not_null":true}]}]), engine: "mysql"))
+    source.should contain(%(require "big"))
+    source.should contain("getter amount : BigDecimal")
+    source.should contain("MySQLDecimalConverter.from_db")
+    generated_source(request_with("[]", engine: "mysql")).should_not contain(%(require "big"))
   end
 
   it "rejects types the MySQL driver cannot faithfully decode" do
@@ -92,5 +102,28 @@ describe "MySQL generation" do
     expect_raises(CrSQL::Error, /only supported with PostgreSQL/) do
       generated_source(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"INSERT INTO x VALUES (?)"}]), engine: "mysql"))
     end
+  end
+end
+
+describe "MySQL unsigned insert result selection" do
+  it "generates complete unsigned results only for explicitly selected insert queries" do
+    query = {name: "CreateValue", cmd: ":execlastid", text: "INSERT INTO records VALUES (1)", insert_into_table: {name: "records"}}
+    options = %({"module":"Test::Store","mysql_unsigned_insert_ids":["CreateValue"]})
+    source = generated_source(request_with([query].to_json, options, engine: "mysql"))
+    source.should contain("def create_value() : UInt64")
+    source.should contain("unsigned_insert_id: true")
+    source.should contain("as(MySql::Connection).__crsql_exec_unsigned")
+    generated_source(request_with([query].to_json, engine: "mysql")).should contain("def create_value() : Int64")
+  end
+
+  it "rejects unknown selectors, duplicates, other engines and result-producing queries" do
+    options = %({"mysql_unsigned_insert_ids":["Missing"]})
+    expect_raises(CrSQL::Error, /Unknown mysql_unsigned_insert_ids/) { generated_source(request_with("[]", options, engine: "mysql")) }
+    expect_raises(CrSQL::Error, /only supported with MySQL/) { generated_source(request_with("[]", options, engine: "sqlite")) }
+    options = %({"mysql_unsigned_insert_ids":["Missing","Missing"]})
+    expect_raises(CrSQL::Error, /Duplicate/) { generated_source(request_with("[]", options, engine: "mysql")) }
+    options = %({"mysql_unsigned_insert_ids":["ReadValue"]})
+    query = {name: "ReadValue", cmd: ":one", text: "SELECT 1"}
+    expect_raises(CrSQL::Error, /requires an INSERT execution query/) { generated_source(request_with([query].to_json, options, engine: "mysql")) }
   end
 end

@@ -26,7 +26,7 @@ App::Store.open("mysql://user:password@localhost/app") do |queries|
 end
 ```
 
-支持 `:one`、`:many`、`:exec`、`:execrows`、`:execresult` 和 `:execlastid`。后者返回 `Int64` 自增主键；`:execresult` 返回 `DB::ExecResult`，含影响行数和最后插入主键。严格和可空单行方法都会检查多行结果。
+支持 `:one`、`:many`、`:exec`、`:execrows`、`:execresult` 和 `:execlastid`。后者默认返回 `Int64` 自增主键；`:execresult` 默认返回 `DB::ExecResult`，含影响行数和最后插入主键。严格和可空单行方法都会检查多行结果。
 
 支持参数记录、表结果结构、字段重命名、类型覆盖、转换器、查询观察器、逐行读取以及 `sqlc.slice` 动态列表。动态列表使用 `?` 占位符，所有值通过驱动绑定；空列表报错。重复命名参数由 sqlc 按占位符分别提供，生成器按位置绑定；重名字段自动加数字后缀，例如 `name`、`name_2`。
 
@@ -89,7 +89,7 @@ end
 | `json` | `JSON::Any` |
 | `float` | `Float32` |
 | `double`、`real` | `Float64` |
-| `decimal`、`numeric` | 默认拒绝隐式有损映射；显式覆盖后可使用 `Float64` |
+| `decimal`、`numeric` | 默认 `BigDecimal`；可显式选择精确文本或有损 `Float64` |
 | `char`、`varchar`、各类文本 | `String` |
 | `binary`、`varbinary`、各类二进制大对象 | `Bytes` |
 | `date`、`datetime`、`timestamp` | `Time` |
@@ -108,9 +108,18 @@ MySQL 的 `boolean` 是 `tinyint` 别名，sqlc 通常报告为 `tinyint`，因�
 
 ## 精确数值策略
 
-`decimal`、`numeric` 默认在生成阶段报错，参数和结果列都适用。当前驱动会先将它们解析为 `Float64`，生成器无法在解析后恢复十进制精度。
+`decimal`、`numeric` 默认生成 `BigDecimal`，可空列生成 `BigDecimal?`。读取直接使用协议中的十进制文本，再交给标准库解析；绑定通过 `MySql::DecimalValue` 发送原生十进制参数，包括动态列表和比较条件，整个路径不经过浮点数。无需在查询中额外转换为字符类型。
 
-如果业务明确接受浮点误差，在对应代码生成配置的 `options` 下显式设置：
+生成代码只在使用精确数值对象时引入标准库 `big`，运行环境需提供该标准库所需的原生多精度算术库。应用仍不依赖 crsql、sqlc 或 Go。
+
+```crystal
+value = BigDecimal.new("9007199254740993.123456789012345678901234567890")
+id = queries.create_precise_value(amount: value, optional_amount: nil)
+queries.get_precise_value(id: id).amount # => the same exact numeric value
+queries.precise_values_by_amounts(amounts: [value])
+```
+
+已有显式 `Float64` 覆盖继续使用有损读取和绑定，保持原有调用方式。如果业务接受浮点误差，可以继续在 `options` 中配置：
 
 ```yaml
 options:
@@ -120,31 +129,35 @@ options:
       crystal_type: Float64
 ```
 
-也可以使用列级覆盖，只为选定列接受有损读取。可空列仍生成 `Float64?`。如果为金额定义自有类型和转换器，必须显式声明 `db_read_type: Float64`；这同样是接受有损读取，转换器不能恢复丢失的数字。将原始十进制列配置为 `db_read_type: String` 会报错，因为驱动实际返回浮点数。
+也可使用列级覆盖，把浮点策略限制在选定列。需要保留数据库输出的十进制文本时，覆盖为 `crystal_type: String`；此时读取和绑定仍然精确，绑定要求普通十进制字符串，不接受指数形式或非数字文本。默认 `BigDecimal` 参数会自动展开指数形式，无需调用方自行格式化。
 
-需要精确数值时，在读写语句中显式使用字符串路径。以下示例针对非空的十进制金额列，生成的 `amount` 参数和结果都是 `String`：
+自定义金额转换器默认接收精确 `String`，写出普通十进制 `String` 或 `MySql::DecimalValue`。需要沿用浮点转换器时显式设置 `db_read_type: Float64`。类型覆盖不能恢复此前已经丢失的精度。原有显式转换为文本的查询继续可用。
 
-```sql
--- name: InsertExactValue :exec
-INSERT INTO exact_values (id, amount)
-VALUES (sqlc.arg(id), CAST(sqlc.arg(amount) AS CHAR));
-
--- name: GetExactValue :one
-SELECT id, CAST(amount AS CHAR) AS amount
-FROM exact_values WHERE id = sqlc.arg(id);
-```
-
-调用时传入例如 `"9007199254740993.123456789012"`，不经过 `Float64`。写入由数据库将字符串转换为目标十进制列，读取由数据库输出十进制字符串。可自行在应用中把字符串转换为精确数值类型。转换表达式的可空性仍由 sqlc 推导，涉及可空列时应核对生成结果，并使用 `nullable_results` 按查询和列名显式放宽返回类型，见 [结果可空性配置](../README.md#显式校正结果可空性)。
-
-完整示例同时演示了显式接受浮点误差和精确字符串往返；后者通过超过浮点精度范围的正数、负数、边界数值及最小小数实库测试。
+该功能保留数值，不保证保留最初输入的文字格式。数据库列的小数位数、舍入、越界和严格模式规则仍然适用；例如目标列小数位数不足时，数据库仍可能舍入。实库测试覆盖六十五位十进制、最小小数、正负数、空值、文本覆盖，以及超过浮点精度范围的动态列表比较，见 [精确值测试](../spec/mysql/precise_values_spec.cr)。
 
 生成代码携带无符号整数的二进制读写适配，按实际位宽读取并设置参数的无符号标志，支持 `UInt64::MAX`，无需经由字符串或浮点数。`BIT` 按最高 64 位的位模式读写；`YEAR` 保留数据库的年份数值，包括零年份。可空列使用对应可空类型。
 
 原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）通过驱动的长度编码文本读取，生成器在边界转换为 `JSON::Any`，支持对象、数组、标量及文档空值。数据库空值和文档中的空值会保留区别。需要保留超出 `JSON::Any` 数值能力的原始文本时，可显式配置 `db_type: json`、`crystal_type: String`，不经过文档解析。
 
-`DB::ExecResult.last_insert_id` 和 `:execlastid` 仍是 `Int64`，不能用来返回超过其上限的自增编号；这不影响显式传入和查询 `UInt64` 业务编号。空间类型仍明确报错。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
+默认插入返回类型保留 `Int64`；完整无符号编号使用下节的显式配置。空间类型仍明确报错。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
 
 MySQL `enum` 和 `set` 都使用字符串；sqlc 会把两者放入同一个枚举目录，生成器不将其转换成只能表示单个值的 Crystal 枚举。
+
+## 完整无符号插入结果
+
+为需要完整无符号编号的插入查询显式设置原始查询名：
+
+```yaml
+mysql_unsigned_insert_ids:
+  - CreatePreciseValue
+  - InsertPreciseValue
+```
+
+被选中的 `:execlastid` 返回 `UInt64`；`:execresult` 返回 `MySql::UnsignedExecResult`，其中 `rows_affected` 为 `Int64`，`last_insert_id` 为 `UInt64`。参数记录重载与关键字重载一致。配置也可用于 `:exec`、`:execrows` 插入查询，让内部结果按无符号读取，它们对外仍返回 `Nil` 或 `Int64` 影响行数。
+
+未选中的查询继续返回原有类型；`DB::ExecResult` 本身保持不变。未知查询名、重复名称、其他引擎或非插入查询会在生成时明确报错。完整无符号路径固定使用同一条实际连接的预处理语句，原事务、观测和取消仍然适用，不会自动重放写入。
+
+结果适配支持完整八字节无符号范围，数据库自增序列耗尽仍保留服务器错误，适配不会扩大服务器本身能够自动生成的范围。默认有符号路径遇到超范围编号会报溢出错误，错误发生在数据库已经执行语句之后；需要无符号编号的查询应在执行前启用此配置。
 
 ## 验证
 
@@ -158,6 +171,6 @@ make check
 
 已在 MySQL 8.4.5、9.3.0 和 crystal-mysql 0.18.0 上通过实库验证。完整认证测试需要额外设置 `MYSQL_TLS_DIR` 指向通过 `sh spec/support/mysql_tls.sh /tmp/crsql-test-tls` 创建的临时证书目录；服务器须使用其中的服务器证书。若测试认证的服务器不同于基本查询测试服务器，可设置 `MYSQL_AUTH_ADMIN_URL`。认证测试会创建并清理临时账号，因此管理连接须有创建账号和授权权限。
 
-测试会删除测试库中 `authors`、`type_values`、`exact_values` 、`native_values` 和 `temporal_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
+测试会删除测试库中 `authors`、`type_values`、`exact_values` 、`native_values` 、`temporal_values` 和 `precise_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 
 动态列表约定依据 [sqlc 官方宏文档](https://docs.sqlc.dev/en/latest/reference/macros.html)，执行注解见 [sqlc 官方查询注解](https://docs.sqlc.dev/en/latest/reference/query-annotations.html)。

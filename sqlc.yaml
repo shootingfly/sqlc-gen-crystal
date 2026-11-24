@@ -99,25 +99,33 @@ sql:
         out: examples/mysql/generated
         options:
           module: Example::MySQLStore
+          mysql_unsigned_insert_ids: [CreatePreciseValue, InsertPreciseValue, ExecutePreciseValue, CountPreciseInsert]
           emit_table_models: true
           emit_params_struct: true
           nullable_results:
             GetOptionalAmount: [amount]
           # This example intentionally accepts the driver's floating-point decimal values.
           overrides:
-            - db_type: decimal
+            - column: type_values.amount
+              crystal_type: Float64
+            - column: type_values.optional_amount
               crystal_type: Float64
       - plugin: crystal
         out: examples/mysql/generated/alternate
         options:
           module: Example::AlternateMySQLStore
+          mysql_unsigned_insert_ids: [CreatePreciseValue, InsertPreciseValue, ExecutePreciseValue, CountPreciseInsert]
           emit_table_models: true
           emit_params_struct: true
           nullable_results:
             GetOptionalAmount: [amount]
           overrides:
-            - db_type: decimal
+            - column: type_values.amount
               crystal_type: Float64
+            - column: type_values.optional_amount
+              crystal_type: Float64
+            - column: precise_values.optional_amount
+              crystal_type: String
   - engine: sqlite
     schema: examples/sqlite/schema.sql
     queries: examples/sqlite/query.sql

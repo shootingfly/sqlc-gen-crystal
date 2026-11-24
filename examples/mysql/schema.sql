@@ -52,3 +52,9 @@ CREATE TABLE temporal_values (
   moment timestamp(6) NOT NULL COMMENT '发生时间',
   wall_clock datetime(6) NOT NULL COMMENT '本地时间'
 ) COMMENT = '时间记录表';
+
+CREATE TABLE precise_values (
+  id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  amount decimal(65, 30) NOT NULL COMMENT '精确数值',
+  optional_amount decimal(65, 30) COMMENT '可空精确数值'
+) COMMENT = '精确数值表';
