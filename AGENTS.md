@@ -9,3 +9,4 @@
 - 修改生成逻辑后运行 `make test`、`make generate`；涉及数据库读写时使用专用测试库运行 `make integration`。
 - 提交生成示例，并运行 `make check`。生成结果必须可重复。
 - Git 提交使用约定式提交前缀和英文描述；拉取请求标题与正文使用英文。提交信息末尾包含 `Co-Authored-By: Codex <noreply@openai.com>`。
+- 所有改动通过功能分支创建拉取请求，合并到 `main`；不直接在 `main` 上提交或推送改动。

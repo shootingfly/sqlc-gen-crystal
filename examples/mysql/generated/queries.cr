@@ -824,7 +824,83 @@ class MySql::Connection::PacketError
   end
 end
 
+{% unless MySql.has_constant?(:CRSQLTransaction) %}
+  class MySql::CRSQLTransaction < DB::TopLevelTransaction
+    def begin_transaction : DB::Transaction
+      raise DB::Error.new("MySQL transaction is closed") if closed?
+      connection.as(MySql::Connection).__crsql_check_transaction
+      super
+    end
+
+    def commit
+      if connection.as(MySql::Connection).__crsql_aborted_transaction?
+        rollback
+        raise DB::Error.new("MySQL transaction was rolled back; start a new transaction")
+      end
+      super
+    end
+
+    protected def create_save_point_transaction(parent : DB::Transaction, savepoint_name : String) : DB::SavePointTransaction
+      MySql::CRSQLSavePointTransaction.new(parent, savepoint_name)
+    end
+  end
+
+  class MySql::CRSQLSavePointTransaction < DB::SavePointTransaction
+    def begin_transaction : DB::Transaction
+      raise DB::Error.new("MySQL transaction is closed") if closed?
+      connection.as(MySql::Connection).__crsql_check_transaction
+      super
+    end
+
+    def commit
+      if connection.as(MySql::Connection).__crsql_aborted_transaction?
+        rollback
+        raise DB::Error.new("MySQL transaction was rolled back; start a new transaction")
+      end
+      super
+    end
+  end
+{% end %}
+
 class MySql::Connection
+  @__crsql_transaction_aborted : Bool = false
+  @__crsql_rollback_on_timeout : Bool? = nil
+
+  protected def create_transaction : DB::Transaction
+    MySql::CRSQLTransaction.new(self)
+  end
+
+  def __crsql_aborted_transaction? : Bool
+    @transaction && @__crsql_transaction_aborted
+  end
+
+  def __crsql_check_transaction : Nil
+    if __crsql_aborted_transaction?
+      raise DB::Error.new("MySQL transaction was rolled back; start a new transaction")
+    end
+  end
+
+  def perform_begin_transaction
+    # This server setting is startup-only. Read once per physical connection,
+    # before BEGIN; querying while handling an error could mask that error or
+    # conflict with the statement's still-active result set.
+    if @__crsql_rollback_on_timeout.nil?
+      @__crsql_rollback_on_timeout = unprepared.query_one("SELECT @@global.innodb_rollback_on_timeout", as: Int64) != 0
+    end
+    @__crsql_transaction_aborted = false
+    unprepared.exec("BEGIN")
+  end
+
+  def perform_create_savepoint(name)
+    __crsql_check_transaction
+    unprepared.exec("SAVEPOINT #{name}")
+  end
+
+  def perform_release_savepoint(name)
+    __crsql_check_transaction
+    unprepared.exec("RELEASE SAVEPOINT #{name}")
+  end
+
   # A discarded transport cannot perform a rollback. Let crystal-db close the
   # logical transaction without replacing the original cancellation failure.
   def perform_rollback_transaction
@@ -832,7 +908,7 @@ class MySql::Connection
   end
 
   def perform_rollback_savepoint(name)
-    unprepared.exec("ROLLBACK TO #{name}") unless closed?
+    unprepared.exec("ROLLBACK TO #{name}") unless closed? || __crsql_aborted_transaction?
   end
 
   def handle_err_packet(packet)
@@ -840,6 +916,9 @@ class MySql::Connection
     packet.skip(6)
     message = packet.read_string
     error = PacketError.new(message, code)
+    if @transaction && (code == 1213 || (code == 1205 && @__crsql_rollback_on_timeout == true))
+      @__crsql_transaction_aborted = true
+    end
     if {1053, 1152, 1927, 2006, 2013}.includes?(code)
       raise DB::ConnectionLost.new(self, error)
     end
@@ -1571,11 +1650,13 @@ module Example::MySQLStore
     end
 
     private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, unsigned_insert_id : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      raise DB::Error.new("MySQL transaction is closed") if @transaction.try(&.closed?)
       # Execute directly on a leased connection. Pool statements can replay a
       # committed write when its acknowledgement is lost; even SELECT may call
       # a stored function with side effects.
       __crsql_with_connection do |connection|
         mysql = connection.as(MySql::Connection)
+        mysql.__crsql_check_transaction
         mysql.__crsql_require_utc if temporal
         if @statement_timeout_ms || cancellation
           MySQLQueryControl.run(mysql, @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }

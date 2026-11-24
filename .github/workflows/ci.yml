@@ -17,6 +17,10 @@ jobs:
       matrix:
         mysql: ["8.4", "9.3"]
         dependencies: [locked, compatible]
+        rollback_on_timeout: ["OFF", "ON"]
+        exclude:
+          - dependencies: compatible
+            rollback_on_timeout: "ON"
     services:
       postgres:
         image: postgres:16
@@ -67,6 +71,7 @@ jobs:
             -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_ROOT_HOST=% -e MYSQL_DATABASE=crsql_test \
             -v "$MYSQL_TLS_DIR:/crsql-tls:ro" \
             mysql:${{ matrix.mysql }} $native_option \
+            --innodb-rollback-on-timeout=${{ matrix.rollback_on_timeout }} \
             --ssl-ca=/crsql-tls/ca.pem --ssl-cert=/crsql-tls/server.pem --ssl-key=/crsql-tls/server.key
           ready=false
           for attempt in $(seq 1 60); do
