@@ -20,7 +20,7 @@ dependencies:
 ```crystal
 require "./src/db/queries"
 
-App::Store.open("mysql://user:password@localhost/app") do |queries|
+App::Store.open("mysql://user:password@localhost/app?encoding=utf8mb4_unicode_ci") do |queries|
   id = queries.create_author(name: "Ada", bio: nil)
   puts queries.get_author(id: id).name
 end
@@ -31,6 +31,12 @@ end
 支持参数记录、表结果结构、字段重命名、类型覆盖、转换器、查询观察器、逐行读取以及 `sqlc.slice` 动态列表。动态列表使用 `?` 占位符，所有值通过驱动绑定；空列表报错。重复命名参数由 sqlc 按占位符分别提供，生成器按位置绑定；重名字段自动加数字后缀，例如 `name`、`name_2`。
 
 事务使用调用方传入的连接，支持 `with_transaction` 和嵌套 `transaction`。`:copyfrom` 为 PostgreSQL 专属功能，MySQL 生成时明确报错。支持原生只读查询超时和主动取消，见下文。
+
+## 连接字符集
+
+需要存储表情或其他四字节字符时，连接显式设置 `encoding=utf8mb4_unicode_ci`，并确保数据库、表和列也使用 `utf8mb4`。驱动的 `encoding` 参数接受受支持的排序规则名称，不能只写 `utf8mb4`；未知名称会给出配置错误。现有连接省略该参数时仍沿用驱动的 `utf8_general_ci` 默认值，不会静默改变已有应用的字符集或比较语义。
+
+字符集是连接级设置。应用自行执行 `SET NAMES` 后，生成方法不自动覆盖它；需要完整字符支持时先恢复相应设置。取消控制连接继承原连接地址的字符集配置。验证涵盖四字节字符、组合文本、零字节、参数记录、动态列表、二进制和文本结果，以及会话修改后的恢复，见 [字符集测试](../spec/mysql/charset_spec.cr)。规则依据 [MySQL 连接字符集](https://dev.mysql.com/doc/refman/8.4/en/charset-connection.html) 和 [三字节字符集限制](https://dev.mysql.com/doc/refman/8.4/en/charset-unicode-utf8mb3.html)。
 
 ## 执行超时与取消
 

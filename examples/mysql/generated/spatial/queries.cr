@@ -147,6 +147,9 @@ class MySql::Connection
     end
     flags |= 0x0000_0008_u32 if mysql_options.initial_catalog
     charset = Collations.id_for_collation(mysql_options.charset).to_u8
+    if charset == 0
+      raise ArgumentError.new("encoding must be a supported MySQL collation name, such as utf8mb4_unicode_ci; got #{mysql_options.charset.inspect}")
+    end
     ssl = mysql_options.ssl_options
     encrypted = ssl.mode != SSLMode::Disabled && !(secure && ssl.mode == SSLMode::Preferred)
     sequence = 1

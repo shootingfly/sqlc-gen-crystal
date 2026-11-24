@@ -4,7 +4,7 @@
 
 仓库、Shard 项目名和可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
 
-MySQL 项目可使用 `crsql init --engine mysql --module App::Store`，并在应用中安装 `crystal-lang/crystal-mysql` 驱动。现有项目将配置中的 `engine` 设为 `mysql` 即可，详见 [MySQL 支持说明](docs/mysql.md)。
+MySQL 项目可使用 `crsql init --engine mysql --module App::Store`，并在应用中安装 `crystal-lang/crystal-mysql` 驱动。需要表情等四字节字符时，连接地址显式设置 `encoding=utf8mb4_unicode_ci`，表和列也使用 `utf8mb4`。现有项目将配置中的 `engine` 设为 `mysql` 即可，详见 [MySQL 支持说明](docs/mysql.md)。
 
 SQLite 项目使用 `crsql init --engine sqlite --module App::Store`，应用安装 `crystal-lang/crystal-sqlite3` 驱动。支持 `RETURNING`、自增主键和动态列表，详见 [SQLite 支持说明](docs/sqlite.md)。
 
