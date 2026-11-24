@@ -77,3 +77,19 @@ VALUES (sqlc.arg(id), sqlc.arg(upper_datetime), sqlc.arg(mixed_datetime), sqlc.a
 
 -- name: GetCalendarValue :one
 SELECT * FROM calendar_values WHERE id = sqlc.arg(id);
+
+-- name: UpsertAuthor :one
+INSERT INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name))
+ON CONFLICT(id) DO UPDATE SET name = excluded.name
+RETURNING id, name, bio;
+
+-- name: IgnoreAuthor :one
+INSERT INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name))
+ON CONFLICT(id) DO NOTHING RETURNING id, name, bio;
+
+-- name: IgnoreAuthorResult :execresult
+INSERT INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name))
+ON CONFLICT(id) DO NOTHING;
+
+-- name: RenameAllAuthors :many
+UPDATE authors SET name = sqlc.arg(name) RETURNING id, name, bio;

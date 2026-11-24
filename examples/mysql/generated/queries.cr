@@ -1550,6 +1550,26 @@ module Example::MySQLStore
     end
   end
 
+  struct UpsertAuthorParams
+    getter id : Int64
+    # 作者名称
+    getter name : String
+    # 作者名称
+    getter updated_name : String
+
+    def initialize(@id : Int64, @name : String, @updated_name : String)
+    end
+  end
+
+  struct IgnoreAuthorParams
+    getter id : Int64
+    # 作者名称
+    getter name : String
+
+    def initialize(@id : Int64, @name : String)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -2629,6 +2649,38 @@ module Example::MySQLStore
       __crsql_observe("CountPreciseInsert") do
         __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
           __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(COUNT_PRECISE_INSERT_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(__crsql_to_db(optional_amount, MySQLDecimalConverter))).rows_affected
+        end
+      end
+    end
+
+    UPSERT_AUTHOR_SQL = "INSERT INTO authors (id, name) VALUES (?, ?)\nON DUPLICATE KEY UPDATE name = ?"
+
+    # Source: "query.sql"
+    def upsert_author(params : UpsertAuthorParams) : DB::ExecResult
+      self.upsert_author(id: params.id, name: params.name, updated_name: params.updated_name)
+    end
+
+    # Source: "query.sql"
+    def upsert_author(*, id : Int64, name : String, updated_name : String) : DB::ExecResult
+      __crsql_observe("UpsertAuthor") do
+        __crsql_execute(read_only: false) do |__crsql_executor|
+          __crsql_executor.exec(UPSERT_AUTHOR_SQL, id, name, updated_name)
+        end
+      end
+    end
+
+    IGNORE_AUTHOR_SQL = "INSERT IGNORE INTO authors (id, name) VALUES (?, ?)"
+
+    # Source: "query.sql"
+    def ignore_author(params : IgnoreAuthorParams) : DB::ExecResult
+      self.ignore_author(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def ignore_author(*, id : Int64, name : String) : DB::ExecResult
+      __crsql_observe("IgnoreAuthor") do
+        __crsql_execute(read_only: false) do |__crsql_executor|
+          __crsql_executor.exec(IGNORE_AUTHOR_SQL, id, name)
         end
       end
     end
