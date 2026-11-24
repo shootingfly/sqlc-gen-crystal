@@ -27,3 +27,6 @@ CREATE TABLE calendar_values (
   mixed_timestamp TimeStamp NOT NULL,
   optional_datetime DATETIME
 );
+
+CREATE VIEW author_labels AS
+SELECT id, CAST(COALESCE(bio, name) AS TEXT) AS label FROM authors;
