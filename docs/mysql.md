@@ -49,6 +49,10 @@ controlled.list_authors
 
 生成模块提供 `QueryTimeout` 和 `QueryCancelled`，均继承 `DB::Error`。原生超时错误及服务器超时计数增长都会报告前者，避免把 `SLEEP` 等函数超时后返回的普通结果当作成功。其他数据库错误保留原异常。观测回调收到同一异常；会话恢复失败时丢弃连接，已有查询异常优先保留。
 
+取消控制链路默认每个阶段最多等待五秒，可在连接地址中设置 `crsql_control_timeout=0.5`，单位为秒，必须大于零且不超过三千六百秒。该设置限制控制连接的名称解析、连接建立、完整认证、取消命令及退出等待，不给业务连接增加通信超时。控制连接认证及取消命令还使用独立的期限监控，持续收到零碎数据也不会无限延长期限。
+
+控制连接建立失败时抛出 `QueryCancellationError`，业务语句尚未开始，原连接和会话设置仍可恢复。执行中的控制链路失败时会立即关闭目标的底层传输并丢弃连接；调用方事务不能继续使用，应退出后重新开始。等待取消监控退出也有上限，超出后关闭两条传输，避免迟到的取消命令影响后续操作。关闭已丢弃连接的事务不会用重复回滚错误覆盖原异常。原业务异常优先保留；单独的控制失败通过 `QueryCancellationError` 及其 `cause` 报告。此类失败不能证明写入未发生，不应自动重试写入。故障代理及连接数限制测试见 [取消失败恢复测试](../spec/mysql/control_failure_spec.cr) 和 [账号限制测试](../spec/mysql/authentication_spec.cr)。
+
 `with_cancellation(nil)` 为派生对象关闭取消；令牌只能取消一次，后续操作请新建令牌。超时、观测和事务派生对象都会保留令牌。取消是尽力而为，可能与正常完成竞争，已经完成的写入不会撤销。每条语句分别受控，不提供整个批量操作的总期限。
 
 原生规则见 [MySQL 执行时限](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_max_execution_time)、[取消语句](https://dev.mysql.com/doc/refman/8.4/en/kill.html) 和 [超时计数](https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html#statvar_Max_execution_time_exceeded)。行为验证见 [执行控制测试](../spec/mysql/control_spec.cr)。
