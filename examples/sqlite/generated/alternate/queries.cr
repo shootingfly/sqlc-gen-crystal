@@ -129,14 +129,24 @@ class SQLite3::Connection
     end
   end
 
-  # SQLite aborts the whole transaction when an interrupted write is rolled back.
-  # Let crystal-db close its logical transaction without masking the query error.
+  # A discarded connection can only release logical transaction state. Never
+  # inspect its freed native handle or send further transaction commands.
+  def perform_commit_transaction
+    raise DB::Error.new("SQLite transaction connection was discarded") if closed?
+    self.prepared.exec("COMMIT")
+  end
+
+  def perform_release_savepoint(name)
+    raise DB::Error.new("SQLite transaction connection was discarded") if closed?
+    self.prepared.exec("RELEASE SAVEPOINT #{name}")
+  end
+
   def perform_rollback_transaction
-    self.prepared.exec("ROLLBACK") if LibSQLite3.crsql_get_autocommit(self) == 0
+    self.prepared.exec("ROLLBACK") if !closed? && LibSQLite3.crsql_get_autocommit(self) == 0
   end
 
   def perform_rollback_savepoint(name)
-    self.prepared.exec("ROLLBACK TO #{name}") if LibSQLite3.crsql_get_autocommit(self) == 0
+    self.prepared.exec("ROLLBACK TO #{name}") if !closed? && LibSQLite3.crsql_get_autocommit(self) == 0
   end
 end
 
@@ -604,10 +614,21 @@ module Example::AlternateSQLiteStore
     end
 
     def transaction(*, mode : Symbol? = nil, &)
-      return __crsql_transaction(mode) { |queries| yield queries } if mode
-      context = @transaction || @db
-      context.transaction do |transaction|
-        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
+      if mode && !{:deferred, :immediate, :exclusive}.includes?(mode)
+        raise ArgumentError.new("SQLite transaction mode must be deferred, immediate or exclusive")
+      end
+      if context = @transaction
+        raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if mode
+        return __crsql_transaction(context) { |queries| yield queries }
+      end
+      __crsql_with_connection do |connection|
+        if mode
+          connection.as(SQLite3::Connection).__crsql_with_transaction_mode(mode) do
+            __crsql_transaction(connection) { |queries| yield queries }
+          end
+        else
+          __crsql_transaction(connection) { |queries| yield queries }
+        end
       end
     end
 
@@ -636,15 +657,42 @@ module Example::AlternateSQLiteStore
       end
     end
 
-    private def __crsql_transaction(mode : Symbol, &)
-      unless {:deferred, :immediate, :exclusive}.includes?(mode)
-        raise ArgumentError.new("SQLite transaction mode must be deferred, immediate or exclusive")
-      end
-      raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
-      __crsql_with_connection do |connection|
-        connection.as(SQLite3::Connection).__crsql_with_transaction_mode(mode) do
-          connection.transaction do |transaction|
-            yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
+    private def __crsql_transaction(context : DB::Connection | DB::Transaction, &)
+      transaction = context.begin_transaction.as(DB::Transaction)
+      rollback = false
+      failure : Exception? = nil
+      begin
+        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
+      rescue DB::Rollback
+        rollback = true
+        nil
+      rescue error
+        rollback = true
+        failure = error
+        raise error
+      ensure
+        unless transaction.closed?
+          begin
+            if transaction.connection.closed? && !rollback
+              raise DB::Error.new("SQLite transaction connection was discarded")
+            end
+            rollback ? transaction.rollback : transaction.commit
+          rescue completion_error
+            # COMMIT errors happen after the user's block. Release the
+            # transaction this helper owns before returning its connection.
+            begin
+              if rollback
+                transaction.connection.close
+              else
+                transaction.rollback
+              end
+            rescue
+              begin
+                transaction.connection.close
+              rescue
+              end
+            end
+            raise completion_error unless failure
           end
         end
       end

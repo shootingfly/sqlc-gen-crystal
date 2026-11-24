@@ -99,6 +99,10 @@ SQLite 可在根事务显式选择 `queries.transaction(mode: :immediate)`、`:d
 
 模式只用于根事务。已有事务内继续调用无参数 `transaction` 创建保存点；显式传入模式会报错，不能改变已有事务，也不会更换连接。事务对象保留超时、取消和观测配置。规则见 [SQLite 官方事务模式](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)，双连接验证见 [事务模式测试](../spec/sqlite/transaction_modes_spec.cr)。
 
+生成接口的事务块退出时，如果提交因读锁竞争、延迟外键等原因失败，会尝试回滚该块管理的事务或保存点，保留原始提交异常。回滚或其他清理失败时丢弃连接，不把仍带有未结束事务的连接交给后续操作；清理异常不覆盖原始业务异常。不会自动重试提交或写入。
+
+调用方通过驱动 `begin_transaction` 手动创建并持有的事务保持原有行为：提交失败后可以保留事务，由调用方选择重试提交或回滚；接入该事务的生成方法不接管它的根事务生命周期。规则依据 [SQLite 提交失败说明](https://www.sqlite.org/lang_transaction.html#implicit_versus_explicit_transactions)，验证见 [提交恢复测试](../spec/sqlite/commit_recovery_spec.cr)。
+
 ## 执行超时与取消
 
 ```crystal

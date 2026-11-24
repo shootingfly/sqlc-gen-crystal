@@ -124,14 +124,24 @@ class SQLite3::Connection
     end
   end
 
-  # SQLite aborts the whole transaction when an interrupted write is rolled back.
-  # Let crystal-db close its logical transaction without masking the query error.
+  # A discarded connection can only release logical transaction state. Never
+  # inspect its freed native handle or send further transaction commands.
+  def perform_commit_transaction
+    raise DB::Error.new("SQLite transaction connection was discarded") if closed?
+    self.prepared.exec("COMMIT")
+  end
+
+  def perform_release_savepoint(name)
+    raise DB::Error.new("SQLite transaction connection was discarded") if closed?
+    self.prepared.exec("RELEASE SAVEPOINT #{name}")
+  end
+
   def perform_rollback_transaction
-    self.prepared.exec("ROLLBACK") if LibSQLite3.crsql_get_autocommit(self) == 0
+    self.prepared.exec("ROLLBACK") if !closed? && LibSQLite3.crsql_get_autocommit(self) == 0
   end
 
   def perform_rollback_savepoint(name)
-    self.prepared.exec("ROLLBACK TO #{name}") if LibSQLite3.crsql_get_autocommit(self) == 0
+    self.prepared.exec("ROLLBACK TO #{name}") if !closed? && LibSQLite3.crsql_get_autocommit(self) == 0
   end
 end
 
