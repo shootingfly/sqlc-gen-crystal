@@ -28,7 +28,7 @@ end
 
 支持 `:one`、`:many`、`:exec`、`:execrows`、`:execresult`、`:execlastid`。`:one` 和可空方法都会检查多行结果。`:execlastid` 返回 `Int64` 最后插入行号；对于未使用整数主键的表或不插入行的语句，应按 SQLite 自身的最后插入行号语义使用。
 
-支持参数记录、表结果结构、重命名、类型覆盖、转换器、查询观察器、逐行读取和事务。传入 `DB::Transaction` 时使用其连接；嵌套事务使用驱动的保存点。`:copyfrom` 不适用；传入非空 `statement_timeout` 会报错。连接的 `busy_timeout` 是等待数据库锁的时间，与语句执行超时不同。
+支持参数记录、表结果结构、重命名、类型覆盖、转换器、查询观察器、逐行读取和事务。传入 `DB::Transaction` 时使用其连接；嵌套事务使用驱动的保存点。`:copyfrom` 不适用。支持执行超时与主动取消，见下文。
 
 `sqlc.slice` 展开为独立占位符，空列表报错。支持多个列表、同一个 `sqlc.slice('ids')` 多次出现及重复编号参数，例如两个位置共用同一个 `?3`。展开时按出现位置绑定参数，不会把字符串、注释或标识符中的问号识别成参数。参数数量限制由链接的 SQLite 库检查。
 
@@ -59,6 +59,27 @@ sqlite_time_precision: nanoseconds
 此时参数和结果仍为 `Time` 或 `Time?`，生成器通过字符串转换器按统一世界时保留九位小数，读取兼容原有无小数、毫秒和微秒字符串。示例配置已启用该选项。
 
 这是存储格式选择：混合三位和九位小数字符串时，同一时刻的文本可能不相等。已有应用若依赖文本相等或索引比较，应先统一历史数据的格式，再启用该选项。该功能不会修改 SQLite 日期函数自身的精度；其他存储格式仍可使用自定义转换器。
+
+## 执行超时与取消
+
+```crystal
+queries.with_timeout(500.milliseconds).list_authors
+
+token = App::Store::CancellationToken.new
+controlled = queries.with_cancellation(token)
+# Cancel the token from another operating-system thread for native long queries.
+controlled.list_authors
+```
+
+`statement_timeout:` 构造参数及 `with_timeout` 接受非负时间，正数向上取整到毫秒，上限为 `2147483647` 毫秒。零或 `nil` 关闭本对象的执行时限。每次调用在实际执行连接安装进度回调，约每一千条虚拟机指令检查单调时钟期限和取消令牌；不重新从池中获取事务连接。嵌套受控查询结束后恢复外层回调，最外层结束时移除回调。受控期间独占该连接的进度回调槽，不保留应用自行安装的回调；不应混用两者。未配置控制的查询不安装回调。
+
+生成模块的 `QueryTimeout` 和 `QueryCancelled` 继承 `DB::Error`，观测回调收到相同异常。`with_cancellation(nil)` 为派生对象关闭取消，令牌取消后不能重置。超时、观测及事务派生对象保留令牌。
+
+长时间原生执行会占用当前操作系统线程，同一线程上的计时协程不能及时运行；应从另一操作系统线程或独立执行上下文调用线程安全的 `token.cancel`。超时本身通过进度回调检查期限，无需额外线程。进度检查不能抢占锁等待、长时间用户函数或网络操作；锁等待仍由连接的 `busy_timeout` 控制。这不是整个请求的硬性截止时间，取消也可能与正常完成竞争。
+
+中断写入可能使 SQLite 自动回滚整个调用方事务，已完成的非事务写入不会撤销。自动回滚后，生成方法会拒绝继续使用该逻辑事务，调用方应退出它并开启新事务。清理事务时不会用重复回滚的错误覆盖原始中断异常。只读中断通常保留事务；仍应按实际事务状态处理，不能假设所有中断都只回滚单条语句。
+
+机制与边界见 [SQLite 进度回调](https://www.sqlite.org/c3ref/progress_handler.html) 和 [事务内错误处理](https://www.sqlite.org/lang_transaction.html#response_to_errors_within_a_transaction)，验证见 [执行控制测试](../spec/sqlite/control_spec.cr)。
 
 ## 验证
 

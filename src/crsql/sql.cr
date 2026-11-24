@@ -80,6 +80,24 @@ module CrSQL
       tokens
     end
 
+    # Only SELECT statements can use MySQL's native execution-time limit.
+    def self.read_only?(text : String) : Bool
+      depth = 0
+      tokens(text, mysql: true).each do |token|
+        case token.text
+        when "(" then depth += 1
+        when ")" then depth -= 1
+        else
+          if depth == 0
+            word = token.text.upcase
+            return true if word == "SELECT"
+            return false if %w(INSERT UPDATE DELETE REPLACE CALL SET EXPLAIN SHOW).includes?(word)
+          end
+        end
+      end
+      false
+    end
+
     record CopyPlan, statement : String, parameters : Array(Int32)
 
     def self.copy_plan(query : Protocol::Query, default_schema : String) : CopyPlan

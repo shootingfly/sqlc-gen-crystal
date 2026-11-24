@@ -1,20 +1,4 @@
-require "spec"
-require "../../examples/mysql/generated/queries"
-
-private def with_mysql(&)
-  url = ENV["MYSQL_DATABASE_URL"]? || raise "Set MYSQL_DATABASE_URL to a dedicated test database"
-  separator = url.includes?('?') ? "&" : "?"
-  DB.open(url + separator + "max_pool_size=1&checkout_timeout=2") do |db|
-    db.transaction do |tx|
-      tx.connection.exec("DELETE FROM authors")
-      tx.connection.exec("DELETE FROM type_values")
-      tx.connection.exec("DELETE FROM exact_values")
-      tx.connection.exec("DELETE FROM native_values")
-      yield Example::MySQLStore::Queries.new(tx), tx, db
-      tx.rollback
-    end
-  end
-end
+require "./spec_helper"
 
 describe Example::MySQLStore::Queries do
   it "executes writes, reads nullable fields and returns insert identifiers" do
@@ -175,14 +159,14 @@ describe Example::MySQLStore::Queries do
     end
   end
 
-  it "reports query observations and rejects unsupported timeouts" do
+  it "reports query observations and applies select timeouts" do
     with_mysql do |queries|
       events = [] of Example::MySQLStore::QueryEvent
       observed = queries.with_observer(->(event : Example::MySQLStore::QueryEvent) { events << event; nil })
       observed.list_authors
       events.map(&.query_name).should eq(["ListAuthors"])
       events.first.success?.should be_true
-      expect_raises(ArgumentError, /not supported with MySQL/) { queries.with_timeout(1.second) }
+      queries.with_timeout(1.second).list_authors.should be_empty
     end
   end
 end

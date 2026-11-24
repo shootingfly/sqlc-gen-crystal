@@ -3,6 +3,51 @@ require "db"
 require "sqlite3"
 require "log"
 
+{% unless LibSQLite3.has_constant?(:CRSQL_PROGRESS_BINDING) %}
+  lib LibSQLite3
+    CRSQL_PROGRESS_BINDING = 1
+    fun crsql_progress_handler = sqlite3_progress_handler(db : SQLite3, interval : Int32, callback : (Void* -> Int32), data : Void*) : Void
+    fun crsql_get_autocommit = sqlite3_get_autocommit(db : SQLite3) : Int32
+  end
+{% end %}
+
+class SQLite3::Connection
+  @__crsql_progress_restore : Proc(Nil)? = nil
+
+  def __crsql_aborted_transaction? : Bool
+    @transaction && LibSQLite3.crsql_get_autocommit(self) != 0
+  end
+
+  def __crsql_with_control(state : T, &block : SQLite3::Connection -> U) : U forall T, U
+    previous = @__crsql_progress_restore
+    callback = ->(data : Void*) { Box(T).unbox(data).interrupted? ? 1 : 0 }
+    pointer = Box.box(state)
+    install = -> { LibSQLite3.crsql_progress_handler(self, 1000, callback, pointer); nil }
+    @__crsql_progress_restore = install
+    install.call
+    begin
+      yield self
+    ensure
+      if previous
+        previous.call
+      else
+        LibSQLite3.crsql_progress_handler(self, 0, callback, Pointer(Void).null)
+      end
+      @__crsql_progress_restore = previous
+    end
+  end
+
+  # SQLite aborts the whole transaction when an interrupted write is rolled back.
+  # Let crystal-db close its logical transaction without masking the query error.
+  def perform_rollback_transaction
+    self.prepared.exec("ROLLBACK") if LibSQLite3.crsql_get_autocommit(self) == 0
+  end
+
+  def perform_rollback_savepoint(name)
+    self.prepared.exec("ROLLBACK TO #{name}") if LibSQLite3.crsql_get_autocommit(self) == 0
+  end
+end
+
 module Example::SQLiteStore
   struct QueryEvent
     getter query_name : ::String
@@ -18,6 +63,60 @@ module Example::SQLiteStore
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+
+  class CancellationToken
+    @cancelled = Atomic(Int32).new(0)
+
+    def cancel : Nil
+      @cancelled.set(1)
+      nil
+    end
+
+    def cancelled? : Bool
+      @cancelled.get != 0
+    end
+  end
+
+  class QueryCancelled < DB::Error
+    def initialize
+      super("Query was cancelled")
+    end
+  end
+
+  class QueryTimeout < DB::Error
+    def initialize
+      super("Query execution timed out")
+    end
+  end
+
+  private class SQLiteControlState
+    getter reason : Int32 = 0
+    @deadline : Time::Instant?
+
+    def initialize(timeout : Int32?, @token : CancellationToken?)
+      @deadline = Time.instant + timeout.milliseconds if timeout && timeout > 0
+    end
+
+    def interrupted? : Bool
+      return true unless @reason == 0
+      if @token.try(&.cancelled?)
+        @reason = 1
+      elsif (deadline = @deadline) && Time.instant >= deadline
+        @reason = 2
+      end
+      @reason != 0
+    end
+
+    def check! : Nil
+      interrupted?
+      raise_if_interrupted
+    end
+
+    def raise_if_interrupted : Nil
+      raise QueryCancelled.new if @reason == 1
+      raise QueryTimeout.new if @reason == 2
+    end
+  end
 
   private module SQLiteTimeConverter
     def self.from_db(value : String) : Time
@@ -198,15 +297,50 @@ module Example::SQLiteStore
     end
   end
 
+  struct SlowTotalRow
+    getter total : Int64
+
+    def initialize(@total : Int64)
+    end
+  end
+
+  struct StreamSequenceRow
+    getter value : Int64
+
+    def initialize(@value : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
     @statement_timeout_ms : Int32?
     getter observer : QueryObserver?
+    getter cancellation : CancellationToken?
 
-    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil)
-      raise ArgumentError.new("statement_timeout is not supported with SQLite") unless statement_timeout.nil?
-      @statement_timeout_ms = nil
+    def with_cancellation(token : CancellationToken?) : Queries
+      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: observer, cancellation: token)
+    end
+
+    private def __crsql_with_connection(&block : DB::Connection -> U) : U forall U
+      source = @db
+      if source.is_a?(DB::Database)
+        source.using_connection { |connection| yield connection }
+      else
+        yield source
+      end
+    end
+
+    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil, @cancellation : CancellationToken? = nil)
+      @statement_timeout_ms = statement_timeout.try do |duration|
+        nanoseconds = duration.to_nanoseconds
+        raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+        milliseconds = (nanoseconds + 999_999) // 1_000_000
+        if milliseconds > Int32::MAX
+          raise ArgumentError.new("statement_timeout exceeds database's maximum of 2147483647 milliseconds")
+        end
+        milliseconds.to_i32
+      end
       if source.is_a?(DB::Transaction)
         @db = source.connection
         @transaction = source
@@ -221,21 +355,21 @@ module Example::SQLiteStore
     end
 
     def with_timeout(duration : Time::Span?) : Queries
-      Queries.new(@transaction || @db, statement_timeout: duration, observer: observer)
+      Queries.new(@transaction || @db, statement_timeout: duration, observer: observer, cancellation: cancellation)
     end
 
     def with_observer(callback : QueryObserver?) : Queries
-      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback)
+      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback, cancellation: cancellation)
     end
 
     def with_transaction(transaction : DB::Transaction) : Queries
-      Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+      Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
     end
 
     def transaction(&)
       context = @transaction || @db
       context.transaction do |transaction|
-        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
       end
     end
 
@@ -265,7 +399,23 @@ module Example::SQLiteStore
     end
 
     private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-      yield @db
+      source = @db
+      if source.is_a?(SQLite3::Connection) && source.__crsql_aborted_transaction?
+        raise DB::Error.new("SQLite transaction was rolled back; start a new transaction")
+      end
+      return yield @db unless @statement_timeout_ms || cancellation
+      __crsql_with_connection do |connection|
+        state = SQLiteControlState.new(@statement_timeout_ms, cancellation)
+        state.check!
+        connection.as(SQLite3::Connection).__crsql_with_control(state) do |controlled|
+          begin
+            yield controlled
+          rescue error : SQLite3::Exception
+            state.raise_if_interrupted if error.code == LibSQLite3::Code::INTERRUPT.value
+            raise error
+          end
+        end
+      end
     end
 
     private def __crsql_from_db(value, converter)
@@ -886,6 +1036,67 @@ module Example::SQLiteStore
       __crsql_observe("UpdateOptionalMoment") do
         __crsql_execute do |__crsql_executor|
           __crsql_executor.exec(UPDATE_OPTIONAL_MOMENT_SQL, __crsql_to_db(moment, SQLiteTimeConverter), id)
+          nil
+        end
+      end
+    end
+
+    SLOW_TOTAL_SQL = "SELECT CAST(SUM(a.value * b.value + c.value) AS INTEGER) AS total\nFROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c CROSS JOIN work_values d"
+
+    # Source: "query.sql"
+    def slow_total : SlowTotalRow
+      __crsql_observe("SlowTotal") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(SLOW_TOTAL_SQL) do |__sqlc_rs|
+            SlowTotalRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def slow_total? : SlowTotalRow?
+      __crsql_observe("SlowTotal") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(SLOW_TOTAL_SQL) do |__sqlc_rs|
+            SlowTotalRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    SLOW_INSERT_SQL = "INSERT INTO authors (name)\nSELECT CAST(a.value AS TEXT) FROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c"
+
+    # Source: "query.sql"
+    def slow_insert : Nil
+      __crsql_observe("SlowInsert") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(SLOW_INSERT_SQL)
+          nil
+        end
+      end
+    end
+
+    STREAM_SEQUENCE_SQL = "SELECT CAST(a.value + b.value * 100 + c.value * 10000 AS INTEGER) AS value\nFROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c"
+
+    # Source: "query.sql"
+    def stream_sequence : Array(StreamSequenceRow)
+      __crsql_observe("StreamSequence") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(STREAM_SEQUENCE_SQL) do |__sqlc_rs|
+            StreamSequenceRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def stream_sequence(&) : Nil
+      __crsql_observe("StreamSequence") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(STREAM_SEQUENCE_SQL) do |__sqlc_rs|
+            yield StreamSequenceRow.new(__sqlc_rs.read(Int64))
+          end
           nil
         end
       end

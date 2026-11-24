@@ -23,6 +23,7 @@ module CrSQL
     MYSQL_TYPES = {
       "tinyint" => "Int8", "smallint" => "Int16", "mediumint" => "Int32",
       "int" => "Int32", "integer" => "Int32", "bigint" => "Int64",
+      "bigint signed" => "Int64", "bigint unsigned" => "UInt64",
       "float" => "Float32", "double" => "Float64", "real" => "Float64",
       "decimal" => "Float64", "numeric" => "Float64",
       "bool" => "Bool", "boolean" => "Bool",

@@ -7,7 +7,7 @@ describe "MySQL generation" do
     source.should_not contain(%(require "pg"))
     source.should_not contain("pg_catalog")
     source.should_not contain("PostgreSQL")
-    source.should contain("statement_timeout is not supported with MySQL")
+    source.should contain("max_execution_time")
     source.should contain("yield @db")
   end
 

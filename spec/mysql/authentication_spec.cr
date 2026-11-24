@@ -57,6 +57,18 @@ describe "MySQL plugin authentication" do
     end
   end
 
+  it "cancels its own query without administrative privileges" do
+    with_modern_mysql_user do |uri|
+      Example::MySQLStore.open(uri.to_s) do |queries|
+        expect_raises(Example::MySQLStore::QueryTimeout) { queries.with_timeout(5.milliseconds).slow_value }
+        token = Example::MySQLStore::CancellationToken.new
+        spawn { sleep 50.milliseconds; token.cancel }
+        expect_raises(Example::MySQLStore::QueryCancelled) { queries.with_cancellation(token).slow_value }
+        queries.list_authors.should be_empty
+      end
+    end
+  end
+
   it "never sends a full authentication password over unencrypted TCP" do
     with_modern_mysql_user do |uri|
       params = uri.query_params

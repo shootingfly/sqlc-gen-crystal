@@ -15,3 +15,5 @@ CREATE TABLE type_values (
   optional_moment datetime,
   optional_value text
 );
+
+CREATE TABLE work_values (value integer NOT NULL PRIMARY KEY);

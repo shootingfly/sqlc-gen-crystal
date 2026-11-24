@@ -1,0 +1,58 @@
+module CrSQL::RuntimeControl
+  COMMON        = {{ read_file("#{__DIR__}/runtime/query_control.cr") }}
+  SQLITE_STATE  = {{ read_file("#{__DIR__}/runtime/sqlite_control_state.cr") }}
+  SQLITE_DRIVER = {{ read_file("#{__DIR__}/runtime/sqlite_control.cr") }}
+  MYSQL_DRIVER  = {{ read_file("#{__DIR__}/runtime/mysql_control.cr") }}
+  MYSQL_QUERY   = {{ read_file("#{__DIR__}/runtime/mysql_query_control.cr") }}
+
+  FIELDS = <<-'CRYSTAL'
+      getter cancellation : CancellationToken?
+
+      def with_cancellation(token : CancellationToken?) : Queries
+        Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: observer, cancellation: token)
+      end
+
+      private def __crsql_with_connection(&block : DB::Connection -> U) : U forall U
+        source = @db
+        if source.is_a?(DB::Database)
+          source.using_connection { |connection| yield connection }
+        else
+          yield source
+        end
+      end
+
+  CRYSTAL
+
+  MYSQL_EXECUTE = <<-'CRYSTAL'
+      private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        return yield @db unless @statement_timeout_ms || cancellation
+        __crsql_with_connection do |connection|
+          MySQLQueryControl.run(connection.as(MySql::Connection), @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+        end
+      end
+
+  CRYSTAL
+
+  SQLITE_EXECUTE = <<-'CRYSTAL'
+      private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        source = @db
+        if source.is_a?(SQLite3::Connection) && source.__crsql_aborted_transaction?
+          raise DB::Error.new("SQLite transaction was rolled back; start a new transaction")
+        end
+        return yield @db unless @statement_timeout_ms || cancellation
+        __crsql_with_connection do |connection|
+          state = SQLiteControlState.new(@statement_timeout_ms, cancellation)
+          state.check!
+          connection.as(SQLite3::Connection).__crsql_with_control(state) do |controlled|
+            begin
+              yield controlled
+            rescue error : SQLite3::Exception
+              state.raise_if_interrupted if error.code == LibSQLite3::Code::INTERRUPT.value
+              raise error
+            end
+          end
+        end
+      end
+
+  CRYSTAL
+end

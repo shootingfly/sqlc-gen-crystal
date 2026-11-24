@@ -12,10 +12,23 @@ class MySql::ReadPacket
 end
 
 class MySql::Connection
+  @__crsql_mysql_options : Options? = nil
+  @__crsql_connection_id : UInt32 = 0_u32
+
+  def __crsql_connection_id : UInt32
+    @__crsql_connection_id
+  end
+
+  def __crsql_new_control_connection : MySql::Connection
+    mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true)
+  end
+
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
   def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool)
     super(options)
+    @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
     @socket = case transport.scheme
@@ -24,12 +37,12 @@ class MySql::Connection
               else             raise ArgumentError.new("Unsupported MySQL transport")
               end
     begin
-      nonce, plugin, capabilities, version = read_packet do |packet|
+      nonce, plugin, capabilities, version, connection_id = read_packet do |packet|
         protocol = packet.read_byte!
         handle_err_packet(packet) if protocol == 255
         raise PacketError.new("Unsupported MySQL handshake wire_version") unless protocol == 10
         wire_version = packet.read_string
-        packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian) # connection identifier
+        wire_id = packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
         wire_nonce = Bytes.new(20)
         packet.read_fully(wire_nonce[0, 8])
         packet.read_byte!
@@ -44,9 +57,10 @@ class MySql::Connection
         wire_nonce[8, 12].copy_from(tail[0, 12])
         wire_capabilities = lower | (upper << 16)
         wire_plugin = wire_capabilities.bits_set?(0x0008_0000_u32) ? packet.read_string : "mysql_native_password"
-        {wire_nonce, wire_plugin, wire_capabilities, wire_version}
+        {wire_nonce, wire_plugin, wire_capabilities, wire_version, wire_id}
       end
       @server_version = version
+      @__crsql_connection_id = connection_id
       flags = 0x0008_a205_u32 & capabilities
       unless flags.bits_set?(0x0008_0200_u32)
         raise PacketError.new("MySQL server must support protocol 4.1 and plugin authentication")
