@@ -172,6 +172,10 @@ sql:
           module: Example::SQLiteModernStore
           emit_table_models: true
           emit_params_struct: true
+          overrides:
+            - db_type: any
+              crystal_type: SQLite3::DynamicValue
+              db_read_type: SQLite3::DynamicValue
   - engine: mysql
     schema: examples/mysql/spatial/sqlc_schema.sql
     queries: examples/mysql/spatial/query.sql

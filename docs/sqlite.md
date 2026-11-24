@@ -68,6 +68,21 @@ SQLite 按实际值决定存储类型。生成器根据声明产生静态类型�
 
 `numeric`、`decimal` 的实际值可能是整数或浮点数，默认明确报错。需要按查询语义显式 `CAST(value AS REAL)` 或 `CAST(value AS TEXT)`，或者配置与实际存储一致的 `db_read_type` 和转换器。未知类型、无明确类型的列和数组同样默认报错。
 
+`ANY` 也保持默认报错，需要动态存储时显式选择联合类型：
+
+```yaml
+overrides:
+  - db_type: any
+    crystal_type: SQLite3::DynamicValue
+    db_read_type: SQLite3::DynamicValue
+```
+
+`SQLite3::DynamicValue` 是 `Int64 | Float64 | String | Bytes`，可空列自动添加 `Nil`。参数和结果保留实际存储类型，不把所有值强制转成文本，也不作为其他未知类型的默认后备。覆盖可改为列级配置。
+
+空 `Bytes` 绑定为零长度二进制，`nil` 绑定为数据库空值，两者保持区别。此修复也适用于普通二进制列，不限于动态类型。
+
+严格表的 `ANY` 保留看似数字的文本，例如 `"000123"`；普通表同名声明可能触发数值亲和转换，必须按实际表结构选择。新增 [动态类型示例](../examples/sqlite/modern) 和 [实库测试](../spec/sqlite/dynamic_values_spec.cr) 覆盖整数边界、浮点、零字节文本、二进制、空值、参数记录、动态列表与嵌套回滚。规则见 [SQLite ANY 说明](https://www.sqlite.org/stricttables.html#the_any_datatype)。
+
 `date` 保留字符串，避免将纯日期交给要求完整日期时间的驱动解析器。默认 `datetime`、`timestamp` 继续使用驱动的毫秒精度写入方式。需要保留纳秒时，在 `codegen.options` 中显式设置：
 
 ```yaml

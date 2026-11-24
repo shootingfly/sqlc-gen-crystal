@@ -3,6 +3,14 @@ require "db"
 require "sqlite3"
 require "log"
 
+{% unless SQLite3.has_constant?(:DynamicValue) %}
+  module SQLite3
+    # SQLite's actual non-null storage classes; selection is explicit through
+    # overrides, not an implicit fallback for unknown declarations.
+    alias DynamicValue = Int64 | Float64 | String | Bytes
+  end
+{% end %}
+
 {% unless LibSQLite3.has_constant?(:CRSQL_PROGRESS_BINDING) %}
   lib LibSQLite3
     CRSQL_PROGRESS_BINDING = 1
@@ -134,6 +142,14 @@ end
 
 class SQLite3::Statement
   @__crsql_busy : Bool = false
+
+  private def bind_arg(index, value : Bytes)
+    # sqlite3_bind_blob treats a null pointer as SQL NULL even at length zero.
+    # Keep a non-null backing byte alive while binding an empty binary value.
+    backing = value.empty? ? Bytes.new(1) : value
+    track_arg_ref(backing)
+    check LibSQLite3.bind_blob(self, index, backing, value.size, nil)
+  end
 
   protected def around_query_or_exec(args : Enumerable, &)
     raise DB::Error.new("SQLite prepared statement is closed") if closed?
@@ -334,6 +350,54 @@ module Example::SQLiteModernStore
     getter id : Int64
 
     def initialize(@quantity : Int64, @id : Int64)
+    end
+  end
+
+  struct DynamicValuesRow
+    getter id : Int64
+    getter value : SQLite3::DynamicValue
+    getter optional_value : SQLite3::DynamicValue?
+
+    def initialize(@id : Int64, @value : SQLite3::DynamicValue, @optional_value : SQLite3::DynamicValue?)
+    end
+  end
+
+  struct InsertDynamicValueParams
+    getter id : Int64
+    getter value : SQLite3::DynamicValue
+    getter optional_value : SQLite3::DynamicValue?
+
+    def initialize(@id : Int64, @value : SQLite3::DynamicValue, @optional_value : SQLite3::DynamicValue?)
+    end
+  end
+
+  struct GetDynamicValueParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct SetDynamicOptionalValueParams
+    getter value : SQLite3::DynamicValue?
+    getter id : Int64
+
+    def initialize(@value : SQLite3::DynamicValue?, @id : Int64)
+    end
+  end
+
+  struct DynamicValuesByValuesRow
+    getter id : Int64
+    getter value : SQLite3::DynamicValue
+
+    def initialize(@id : Int64, @value : SQLite3::DynamicValue)
+    end
+  end
+
+  struct DynamicValuesByValuesParams
+    getter values : Array(SQLite3::DynamicValue)
+
+    def initialize(@values : Array(SQLite3::DynamicValue))
     end
   end
 
@@ -693,6 +757,145 @@ module Example::SQLiteModernStore
           __crsql_executor.query_one?(UPDATE_GENERATED_VALUE_SQL, quantity, id) do |__sqlc_rs|
             GeneratedValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Int64))
           end
+        end
+      end
+    end
+
+    INSERT_DYNAMIC_VALUE_SQL = "INSERT INTO dynamic_values (id, value, optional_value)\nVALUES (?1, ?2, ?3) RETURNING id, value, optional_value"
+
+    # Source: "query.sql"
+    def insert_dynamic_value(params : InsertDynamicValueParams) : DynamicValuesRow
+      self.insert_dynamic_value(id: params.id, value: params.value, optional_value: params.optional_value)
+    end
+
+    # Source: "query.sql"
+    def insert_dynamic_value?(params : InsertDynamicValueParams) : DynamicValuesRow?
+      self.insert_dynamic_value?(id: params.id, value: params.value, optional_value: params.optional_value)
+    end
+
+    # Source: "query.sql"
+    def insert_dynamic_value(*, id : Int64, value : SQLite3::DynamicValue, optional_value : SQLite3::DynamicValue?) : DynamicValuesRow
+      __crsql_observe("InsertDynamicValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(INSERT_DYNAMIC_VALUE_SQL, id, value, optional_value) do |__sqlc_rs|
+            DynamicValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue), __sqlc_rs.read(SQLite3::DynamicValue?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def insert_dynamic_value?(*, id : Int64, value : SQLite3::DynamicValue, optional_value : SQLite3::DynamicValue?) : DynamicValuesRow?
+      __crsql_observe("InsertDynamicValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(INSERT_DYNAMIC_VALUE_SQL, id, value, optional_value) do |__sqlc_rs|
+            DynamicValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue), __sqlc_rs.read(SQLite3::DynamicValue?))
+          end
+        end
+      end
+    end
+
+    GET_DYNAMIC_VALUE_SQL = "SELECT id, value, optional_value FROM dynamic_values WHERE id = ?1"
+
+    # Source: "query.sql"
+    def get_dynamic_value(params : GetDynamicValueParams) : DynamicValuesRow
+      self.get_dynamic_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_dynamic_value?(params : GetDynamicValueParams) : DynamicValuesRow?
+      self.get_dynamic_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_dynamic_value(*, id : Int64) : DynamicValuesRow
+      __crsql_observe("GetDynamicValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_DYNAMIC_VALUE_SQL, id) do |__sqlc_rs|
+            DynamicValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue), __sqlc_rs.read(SQLite3::DynamicValue?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_dynamic_value?(*, id : Int64) : DynamicValuesRow?
+      __crsql_observe("GetDynamicValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_DYNAMIC_VALUE_SQL, id) do |__sqlc_rs|
+            DynamicValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue), __sqlc_rs.read(SQLite3::DynamicValue?))
+          end
+        end
+      end
+    end
+
+    SET_DYNAMIC_OPTIONAL_VALUE_SQL = "UPDATE dynamic_values SET optional_value = ?1 WHERE id = ?2"
+
+    # Source: "query.sql"
+    def set_dynamic_optional_value(params : SetDynamicOptionalValueParams) : Int64
+      self.set_dynamic_optional_value(value: params.value, id: params.id)
+    end
+
+    # Source: "query.sql"
+    def set_dynamic_optional_value(*, value : SQLite3::DynamicValue?, id : Int64) : Int64
+      __crsql_observe("SetDynamicOptionalValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(SET_DYNAMIC_OPTIONAL_VALUE_SQL, value, id).rows_affected
+        end
+      end
+    end
+
+    DYNAMIC_VALUES_BY_VALUES_SQL = "SELECT id, value FROM dynamic_values WHERE value IN (/*SLICE:values*/?) ORDER BY id"
+
+    # Source: "query.sql"
+    def dynamic_values_by_values(params : DynamicValuesByValuesParams) : Array(DynamicValuesByValuesRow)
+      self.dynamic_values_by_values(values: params.values)
+    end
+
+    # Source: "query.sql"
+    def dynamic_values_by_values(params : DynamicValuesByValuesParams, &) : Nil
+      self.dynamic_values_by_values(values: params.values) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def dynamic_values_by_values(*, values : Array(SQLite3::DynamicValue)) : Array(DynamicValuesByValuesRow)
+      __crsql_observe("DynamicValuesByValues") do
+        raise ArgumentError.new("sqlc.slice parameter values must not be empty") if values.empty?
+        __crsql_dynamic_value_0 = values.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, value FROM dynamic_values WHERE value IN (/*SLICE:values*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            DynamicValuesByValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def dynamic_values_by_values(*, values : Array(SQLite3::DynamicValue), &) : Nil
+      __crsql_observe("DynamicValuesByValues") do
+        raise ArgumentError.new("sqlc.slice parameter values must not be empty") if values.empty?
+        __crsql_dynamic_value_0 = values.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, value FROM dynamic_values WHERE value IN (/*SLICE:values*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            yield DynamicValuesByValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(SQLite3::DynamicValue))
+          end
+          nil
         end
       end
     end
