@@ -83,6 +83,32 @@ class SQLite3::Connection
 end
 
 class SQLite3::Statement
+  @__crsql_busy : Bool = false
+
+  protected def around_query_or_exec(args : Enumerable, &)
+    raise DB::Error.new("SQLite prepared statement is closed") if closed?
+    raise DB::Error.new("SQLite statement has an active result; close it before reusing the statement") if @__crsql_busy
+    @__crsql_busy = true
+    begin
+      value = super(args) { yield }
+      @__crsql_busy = false unless value.is_a?(DB::ResultSet)
+      value
+    rescue error
+      @__crsql_busy = false
+      raise error
+    end
+  end
+
+  def release_from_result_set
+    @__crsql_busy = false
+    super
+  end
+
+  def release_connection
+    # A rejected reentrant call does not own the outer cursor's connection.
+    super unless @__crsql_busy
+  end
+
   protected def perform_exec(args : Enumerable) : DB::ExecResult
     previous_def
   ensure
