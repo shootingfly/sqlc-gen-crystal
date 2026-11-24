@@ -558,6 +558,43 @@ module Example::SQLiteStore
     end
   end
 
+  struct GetAuthorLabelRow
+    getter id : Int64
+    getter label : String
+
+    def initialize(@id : Int64, @label : String)
+    end
+  end
+
+  struct GetAuthorLabelParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct ListAuthorRanksRow
+    getter id : Int64
+    getter position : Int64
+
+    def initialize(@id : Int64, @position : Int64)
+    end
+  end
+
+  struct RecursiveStepsRow
+    getter value : Int64
+
+    def initialize(@value : Int64)
+    end
+  end
+
+  struct RecursiveStepsParams
+    getter maximum : Int64
+
+    def initialize(@maximum : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -1653,6 +1690,102 @@ module Example::SQLiteStore
           __crsql_executor.query_one?(AUTHOR_DOCUMENT_FIELDS_SQL, id) do |__sqlc_rs|
             AuthorDocumentFieldsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64?), __sqlc_rs.read(String?))
           end
+        end
+      end
+    end
+
+    GET_AUTHOR_LABEL_SQL = "SELECT CAST(id AS INTEGER) AS id, CAST(label AS TEXT) AS label\nFROM author_labels WHERE id = CAST(?1 AS INTEGER)"
+
+    # Source: "query.sql"
+    def get_author_label(params : GetAuthorLabelParams) : GetAuthorLabelRow
+      self.get_author_label(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_author_label?(params : GetAuthorLabelParams) : GetAuthorLabelRow?
+      self.get_author_label?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_author_label(*, id : Int64) : GetAuthorLabelRow
+      __crsql_observe("GetAuthorLabel") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_AUTHOR_LABEL_SQL, id) do |__sqlc_rs|
+            GetAuthorLabelRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_author_label?(*, id : Int64) : GetAuthorLabelRow?
+      __crsql_observe("GetAuthorLabel") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_AUTHOR_LABEL_SQL, id) do |__sqlc_rs|
+            GetAuthorLabelRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
+        end
+      end
+    end
+
+    LIST_AUTHOR_RANKS_SQL = "SELECT id, CAST(ROW_NUMBER() OVER (ORDER BY id) AS INTEGER) AS position\nFROM authors ORDER BY id"
+
+    # Source: "query.sql"
+    def list_author_ranks : Array(ListAuthorRanksRow)
+      __crsql_observe("ListAuthorRanks") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(LIST_AUTHOR_RANKS_SQL) do |__sqlc_rs|
+            ListAuthorRanksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def list_author_ranks(&) : Nil
+      __crsql_observe("ListAuthorRanks") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(LIST_AUTHOR_RANKS_SQL) do |__sqlc_rs|
+            yield ListAuthorRanksRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64))
+          end
+          nil
+        end
+      end
+    end
+
+    RECURSIVE_STEPS_SQL = "WITH RECURSIVE steps(n) AS (\n  SELECT CAST(1 AS INTEGER)\n  UNION ALL\n  SELECT n + 1 FROM steps WHERE n < CAST(?1 AS INTEGER)\n)\nSELECT CAST(n AS INTEGER) AS value FROM steps ORDER BY n"
+
+    # Source: "query.sql"
+    def recursive_steps(params : RecursiveStepsParams) : Array(RecursiveStepsRow)
+      self.recursive_steps(maximum: params.maximum)
+    end
+
+    # Source: "query.sql"
+    def recursive_steps(params : RecursiveStepsParams, &) : Nil
+      self.recursive_steps(maximum: params.maximum) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def recursive_steps(*, maximum : Int64) : Array(RecursiveStepsRow)
+      __crsql_observe("RecursiveSteps") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(RECURSIVE_STEPS_SQL, maximum) do |__sqlc_rs|
+            RecursiveStepsRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def recursive_steps(*, maximum : Int64, &) : Nil
+      __crsql_observe("RecursiveSteps") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(RECURSIVE_STEPS_SQL, maximum) do |__sqlc_rs|
+            yield RecursiveStepsRow.new(__sqlc_rs.read(Int64))
+          end
+          nil
         end
       end
     end

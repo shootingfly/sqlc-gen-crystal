@@ -107,3 +107,19 @@ FROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id;
 SELECT id, CAST(json_extract(bio, '$.number') AS INTEGER) AS number_value,
   CAST(json_extract(bio, '$.text') AS TEXT) AS text_value
 FROM authors WHERE id = sqlc.arg(id);
+
+-- name: GetAuthorLabel :one
+SELECT CAST(id AS INTEGER) AS id, CAST(label AS TEXT) AS label
+FROM author_labels WHERE id = CAST(sqlc.arg(id) AS INTEGER);
+
+-- name: ListAuthorRanks :many
+SELECT id, CAST(ROW_NUMBER() OVER (ORDER BY id) AS INTEGER) AS position
+FROM authors ORDER BY id;
+
+-- name: RecursiveSteps :many
+WITH RECURSIVE steps(n) AS (
+  SELECT CAST(1 AS INTEGER)
+  UNION ALL
+  SELECT n + 1 FROM steps WHERE n < CAST(sqlc.arg(maximum) AS INTEGER)
+)
+SELECT CAST(n AS INTEGER) AS value FROM steps ORDER BY n;

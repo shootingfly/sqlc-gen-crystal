@@ -136,3 +136,19 @@ FROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id;
 SELECT id, CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.number')) AS SIGNED) AS number_value,
   CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.text')) AS CHAR) AS text_value
 FROM authors WHERE id = sqlc.arg(id);
+
+-- name: GetAuthorLabel :one
+SELECT CAST(id AS SIGNED) AS id, CAST(label AS CHAR) AS label
+FROM author_labels WHERE id = CAST(sqlc.arg(id) AS SIGNED);
+
+-- name: ListAuthorRanks :many
+SELECT id, CAST(ROW_NUMBER() OVER (ORDER BY id) AS SIGNED) AS position
+FROM authors ORDER BY id;
+
+-- name: RecursiveSteps :many
+WITH RECURSIVE steps(n) AS (
+  SELECT CAST(1 AS SIGNED)
+  UNION ALL
+  SELECT n + 1 FROM steps WHERE n < CAST(sqlc.arg(maximum) AS SIGNED)
+)
+SELECT CAST(n AS SIGNED) AS value FROM steps ORDER BY n;

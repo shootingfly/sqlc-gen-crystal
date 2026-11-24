@@ -63,3 +63,6 @@ CREATE TABLE large_values (
   id bigint NOT NULL PRIMARY KEY,
   payload longblob NOT NULL COMMENT '二进制内容'
 ) COMMENT = '大数据表';
+
+CREATE VIEW author_labels AS
+SELECT id, CAST(COALESCE(bio, name) AS CHAR) AS label FROM authors;

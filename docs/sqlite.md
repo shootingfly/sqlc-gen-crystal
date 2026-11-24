@@ -46,6 +46,8 @@ end
 
 聚合、条件表达式和文档提取可用显式 `CAST` 固定返回类型，并使用 `nullable_results` 校正 sqlc 未准确推导的可空性。示例覆盖空集合求和与平均值、条件空值、外连接及文档提取。`json_extract` 的单路径结果可能是不同存储类型，缺失路径和文档空值都返回数据库空值，不能默认视为文本。使用这些函数需要链接库启用文档函数；最低版本测试构建显式启用该扩展。见 [表达式测试](../spec/sqlite/expressions_spec.cr) 和 [SQLite 官方提取规则](https://www.sqlite.org/json1.html#jex)。
 
+示例提供视图查询 `GetAuthorLabel`、窗口函数 `ListAuthorRanks` 和带参数的递归查询 `RecursiveSteps`，并通过显式转换固定表达式结果类型。[复杂查询测试](../spec/sqlite/complex_queries_spec.cr) 验证事务可见性、回滚、缺失行、窗口排序、逐行提前退出、参数记录、超时和观测；最低版本 SQLite 3.35 同样执行这些测试。语法依据 [SQLite 递归查询](https://www.sqlite.org/lang_with.html) 和 [窗口函数说明](https://www.sqlite.org/windowfunctions.html)。
+
 支持严格表、复合主键的 `WITHOUT ROWID` 表，以及存储型和虚拟生成列。生成列通过查询读取或 `RETURNING` 返回，插入与更新只传入其基础字段。无行号表应使用显式业务主键及返回结果，不用 `:execlastid` 获取其主键。
 
 严格表需要 SQLite 3.37 或更新版本，不能使用 `boolean`、`datetime` 等严格表不接受的声明；这不提升普通项目的最低版本要求。独立的 [特殊表结构示例](../examples/sqlite/modern) 和 [实库测试](../spec/sqlite/table_features_spec.cr) 覆盖实际存储类型、复合键、生成列更新、返回值和回滚。规则依据 [严格表](https://www.sqlite.org/stricttables.html)、[无行号表](https://www.sqlite.org/withoutrowid.html) 和 [生成列](https://www.sqlite.org/gencol.html) 官方说明。
