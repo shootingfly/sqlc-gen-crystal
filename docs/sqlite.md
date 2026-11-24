@@ -44,6 +44,10 @@ end
 
 ## 类型映射
 
+支持严格表、复合主键的 `WITHOUT ROWID` 表，以及存储型和虚拟生成列。生成列通过查询读取或 `RETURNING` 返回，插入与更新只传入其基础字段。无行号表应使用显式业务主键及返回结果，不用 `:execlastid` 获取其主键。
+
+严格表需要 SQLite 3.37 或更新版本，不能使用 `boolean`、`datetime` 等严格表不接受的声明；这不提升普通项目的最低版本要求。独立的 [特殊表结构示例](../examples/sqlite/modern) 和 [实库测试](../spec/sqlite/table_features_spec.cr) 覆盖实际存储类型、复合键、生成列更新、返回值和回滚。规则依据 [严格表](https://www.sqlite.org/stricttables.html)、[无行号表](https://www.sqlite.org/withoutrowid.html) 和 [生成列](https://www.sqlite.org/gencol.html) 官方说明。
+
 映射依据 [Crystal SQLite 驱动源码](https://github.com/crystal-lang/crystal-sqlite3/blob/v0.24.0/src/sqlite3/result_set.cr) 和 [SQLite 官方类型说明](https://www.sqlite.org/datatype3.html)。可空列自动添加 `?`。
 
 | 声明类型 | Crystal 类型 |

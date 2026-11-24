@@ -150,3 +150,13 @@ sql:
           nullable_results:
             GetOptionalText: [value]
             GetAuthorWithOptionalTypes: [value]
+  - engine: sqlite
+    schema: examples/sqlite/modern/schema.sql
+    queries: examples/sqlite/modern/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/sqlite/generated/modern
+        options:
+          module: Example::SQLiteModernStore
+          emit_table_models: true
+          emit_params_struct: true
