@@ -23,7 +23,7 @@ class MySql::Connection
 
   def __crsql_new_control_connection : MySql::Connection
     mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
-    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true)
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size)
   end
 
   # Close the raw transport first: graceful protocol/TLS shutdown may itself
@@ -64,9 +64,13 @@ class MySql::Connection
 
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
-  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false)
+  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128)
     super(options)
     @__crsql_control_timeout = crsql_control_timeout
+    unless 0 <= crsql_statement_cache_size <= 65535
+      raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
+    end
+    @__crsql_statement_cache_size = crsql_statement_cache_size
     @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
@@ -234,11 +238,11 @@ class MySql::Connection
 end
 
 class MySql::Driver::ConnectionBuilder
-  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds)
+  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128)
   end
 
   def build : DB::Connection
-    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout)
+    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size)
   end
 end
 
@@ -249,6 +253,10 @@ class MySql::Driver
     unless seconds && seconds.finite? && 0 < seconds <= 3600
       raise ArgumentError.new("crsql_control_timeout must be greater than zero and at most 3600 seconds")
     end
-    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds)
+    size = params.fetch("crsql_statement_cache_size", "128").to_i?
+    unless size && 0 <= size <= 65535
+      raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
+    end
+    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size)
   end
 end

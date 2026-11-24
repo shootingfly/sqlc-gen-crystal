@@ -28,7 +28,7 @@ class MySql::Connection
 
   def __crsql_new_control_connection : MySql::Connection
     mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
-    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true)
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size)
   end
 
   # Close the raw transport first: graceful protocol/TLS shutdown may itself
@@ -69,9 +69,13 @@ class MySql::Connection
 
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
-  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false)
+  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128)
     super(options)
     @__crsql_control_timeout = crsql_control_timeout
+    unless 0 <= crsql_statement_cache_size <= 65535
+      raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
+    end
+    @__crsql_statement_cache_size = crsql_statement_cache_size
     @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
@@ -239,11 +243,11 @@ class MySql::Connection
 end
 
 class MySql::Driver::ConnectionBuilder
-  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds)
+  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128)
   end
 
   def build : DB::Connection
-    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout)
+    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size)
   end
 end
 
@@ -254,7 +258,11 @@ class MySql::Driver
     unless seconds && seconds.finite? && 0 < seconds <= 3600
       raise ArgumentError.new("crsql_control_timeout must be greater than zero and at most 3600 seconds")
     end
-    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds)
+    size = params.fetch("crsql_statement_cache_size", "128").to_i?
+    unless size && 0 <= size <= 65535
+      raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
+    end
+    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size)
   end
 end
 
@@ -405,7 +413,7 @@ class MySql::Connection
     begin
       statement.__crsql_exec_unsigned(DB::EnumerableConcat.build(args_, args))
     ensure
-      statement.close unless prepared_statements_cache?
+      statement.close unless statement.__crsql_cached?
     end
   end
 end
@@ -489,6 +497,141 @@ struct MySql::Type::Time
     packet.write_byte(minutes.to_u8)
     packet.write_byte(seconds.to_u8)
     packet.write_bytes(fraction.to_u32, IO::ByteFormat::LittleEndian)
+  end
+end
+
+class MySql::Connection
+  getter __crsql_statement_cache_size : Int32 = 128
+  @__crsql_statements = {} of String => MySql::Statement
+  @__crsql_active_statement : MySql::Statement? = nil
+  getter? __crsql_disposing : Bool = false
+
+  def __crsql_check_available : Nil
+    raise DB::Error.new("MySQL connection is closed") if closed?
+    if @__crsql_active_statement
+      raise DB::Error.new("MySQL connection has an active result; close it before starting another statement")
+    end
+  end
+
+  def fetch_or_build_prepared_statement(query) : MySql::Statement
+    __crsql_check_available
+    unless prepared_statements_cache? && __crsql_statement_cache_size > 0
+      return build_prepared_statement(query)
+    end
+    if statement = @__crsql_statements.delete(query)
+      unless statement.closed?
+        @__crsql_statements[query] = statement
+        return statement
+      end
+    end
+    if @__crsql_statements.size >= __crsql_statement_cache_size
+      @__crsql_statements.first[1].close
+      __crsql_check_available
+    end
+    statement = build_prepared_statement(query)
+    statement.__crsql_cached = true
+    @__crsql_statements[query] = statement
+    statement
+  end
+
+  def build(query)
+    statement = super
+    statement.auto_close = true if statement.is_a?(MySql::Statement) && !statement.__crsql_cached?
+    statement
+  end
+
+  def build_unprepared_statement(query) : MySql::UnpreparedStatement
+    __crsql_check_available
+    MySql::UnpreparedStatement.new(self, query)
+  end
+
+  def __crsql_forget_statement(statement : MySql::Statement) : Nil
+    if @__crsql_statements[statement.command]?.try(&.same?(statement))
+      @__crsql_statements.delete(statement.command)
+    end
+    statement.__crsql_cached = false
+  end
+
+  def __crsql_statement_started(statement : MySql::Statement) : Nil
+    __crsql_check_available
+    @__crsql_active_statement = statement
+  end
+
+  def __crsql_statement_finished(statement : MySql::Statement) : Nil
+    @__crsql_active_statement = nil if @__crsql_active_statement.try(&.same?(statement))
+  end
+
+  def do_close
+    @__crsql_disposing = true
+    @__crsql_statements.values.each(&.close)
+    @__crsql_statements.clear
+    @__crsql_active_statement = nil
+    # Closing the connection deallocates all server statements. Avoid sending
+    # individual close commands on a failing or partially consumed transport.
+    super
+    begin
+      write_packet { |packet| packet.write_byte(0x01_u8) } unless @__crsql_transport.try(&.closed?)
+    rescue
+    ensure
+      @__crsql_transport.try(&.close)
+      begin
+        @socket.close
+      rescue
+      end
+    end
+  end
+end
+
+class MySql::Statement
+  property? __crsql_cached : Bool = false
+  @__crsql_busy : Bool = false
+
+  protected def around_query_or_exec(args : Enumerable, &)
+    raise DB::Error.new("MySQL prepared statement is closed") if closed?
+    conn.__crsql_statement_started(self)
+    @__crsql_busy = true
+    begin
+      value = super(args) { yield }
+      __crsql_finished unless value.is_a?(DB::ResultSet)
+      value
+    rescue error
+      __crsql_finished
+      raise error
+    end
+  end
+
+  private def __crsql_finished : Nil
+    @__crsql_busy = false
+    conn.__crsql_statement_finished(self)
+  end
+
+  def release_from_result_set
+    __crsql_finished
+    super
+  end
+
+  def release_connection
+    close if @auto_close && !@__crsql_busy
+    super
+  end
+
+  protected def do_close
+    connection = conn
+    unless connection.__crsql_disposing? || connection.closed?
+      raise DB::Error.new("MySQL prepared statement has an active result") if @__crsql_busy
+      begin
+        connection.write_packet do |packet|
+          packet.write_byte(0x19_u8)
+          packet.write_bytes(@statement_id, IO::ByteFormat::LittleEndian)
+        end
+      rescue
+        # A failed close must not hide a query error or leave an uncertain
+        # transport in the pool. Disconnecting also releases server resources.
+        connection.__crsql_abort
+      end
+    end
+    connection.__crsql_forget_statement(self)
+    super
   end
 end
 

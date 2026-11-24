@@ -1,6 +1,7 @@
 module CrSQL::RuntimeMySQL
   TIME              = {{ read_file("#{__DIR__}/runtime/mysql_time.cr") }}
   AUTH              = {{ read_file("#{__DIR__}/runtime/mysql_auth.cr") }}
+  STATEMENTS        = {{ read_file("#{__DIR__}/runtime/mysql_statements.cr") }}
   TYPES             = {{ read_file("#{__DIR__}/runtime/mysql_types.cr") }}
   DECIMAL_CONVERTER = <<-'CRYSTAL'
     private module MySQLDecimalConverter
