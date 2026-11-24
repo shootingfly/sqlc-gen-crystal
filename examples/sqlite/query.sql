@@ -70,3 +70,10 @@ SELECT CAST(a.value AS TEXT) FROM work_values a CROSS JOIN work_values b CROSS J
 -- name: StreamSequence :many
 SELECT CAST(a.value + b.value * 100 + c.value * 10000 AS INTEGER) AS value
 FROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c;
+
+-- name: InsertCalendarValue :exec
+INSERT INTO calendar_values (id, upper_datetime, mixed_datetime, lower_datetime, upper_timestamp, mixed_timestamp, optional_datetime)
+VALUES (sqlc.arg(id), sqlc.arg(upper_datetime), sqlc.arg(mixed_datetime), sqlc.arg(lower_datetime), sqlc.arg(upper_timestamp), sqlc.arg(mixed_timestamp), sqlc.narg(optional_datetime));
+
+-- name: GetCalendarValue :one
+SELECT * FROM calendar_values WHERE id = sqlc.arg(id);

@@ -193,7 +193,7 @@ module CrSQL
         end
         return Resolution.new(rule.crystal_type, read_type, rule.converter)
       end
-      if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && %w(datetime timestamp).includes?(column.type.name)
+      if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && %w(datetime timestamp).includes?(column.type.name.downcase)
         @uses_precise_time = true
         return Resolution.new("Time", "String", "SQLiteTimeConverter")
       end

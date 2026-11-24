@@ -65,3 +65,19 @@ describe "SQLite time precision configuration" do
     expect_raises(CrSQL::Error, /sqlite_time_precision/) { CrSQL::TypeMapper.new(options, engine: "sqlite") }
   end
 end
+
+describe "SQLite calendar precision normalization" do
+  it "applies the same nullable precision policy to all declaration casings" do
+    %w(milliseconds nanoseconds).each do |precision|
+      options = CrSQL::Protocol::Options.from_json(%({"sqlite_time_precision":#{precision.to_json}}))
+      mapper = CrSQL::TypeMapper.new(options, engine: "sqlite")
+      %w(datetime DATETIME DateTime timestamp TIMESTAMP TimeStamp).each do |type|
+        {true, false}.each do |required|
+          column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{type.to_json}},"not_null":#{required}}))
+          mapper.map(column).should eq(required ? "Time" : "Time?")
+          mapper.raw_type(column).should eq(precision == "nanoseconds" ? "String" : "Time")
+        end
+      end
+    end
+  end
+end
