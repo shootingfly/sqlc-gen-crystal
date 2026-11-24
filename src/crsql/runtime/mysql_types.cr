@@ -145,7 +145,7 @@ class MySql::Connection
     begin
       statement.__crsql_exec_unsigned(DB::EnumerableConcat.build(args_, args))
     ensure
-      statement.close unless prepared_statements_cache?
+      statement.close unless statement.__crsql_cached?
     end
   end
 end
