@@ -64,6 +64,31 @@ end
 
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
+  @__crsql_transaction_mode : Symbol? = nil
+
+  def __crsql_with_transaction_mode(mode : Symbol, &)
+    raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
+    @__crsql_transaction_mode = mode
+    begin
+      yield
+    ensure
+      @__crsql_transaction_mode = nil
+    end
+  end
+
+  def perform_begin_transaction
+    command = case @__crsql_transaction_mode
+              when :immediate then "BEGIN IMMEDIATE"
+              when :exclusive then "BEGIN EXCLUSIVE"
+              else                 "BEGIN DEFERRED"
+              end
+    prepared.exec(command)
+  rescue error
+    # crystal-db sets its logical flag before executing BEGIN. A competing
+    # writer may reject BEGIN IMMEDIATE; the same connection must remain usable.
+    @transaction = false
+    raise error
+  end
 
   def prepared
     SQLite3::CRSQLPreparedQueries.new(self)
@@ -527,7 +552,8 @@ module Example::AlternateSQLiteStore
       Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
     end
 
-    def transaction(&)
+    def transaction(*, mode : Symbol? = nil, &)
+      return __crsql_transaction(mode) { |queries| yield queries } if mode
       context = @transaction || @db
       context.transaction do |transaction|
         yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
@@ -554,6 +580,20 @@ module Example::AlternateSQLiteStore
           begin
             ::Log.for("crsql.observer").warn &.emit("Query observer failed", query_name: query_name, error_type: callback_error.class.name)
           rescue
+          end
+        end
+      end
+    end
+
+    private def __crsql_transaction(mode : Symbol, &)
+      unless {:deferred, :immediate, :exclusive}.includes?(mode)
+        raise ArgumentError.new("SQLite transaction mode must be deferred, immediate or exclusive")
+      end
+      raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
+      __crsql_with_connection do |connection|
+        connection.as(SQLite3::Connection).__crsql_with_transaction_mode(mode) do
+          connection.transaction do |transaction|
+            yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
           end
         end
       end

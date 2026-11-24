@@ -157,6 +157,8 @@ module CrSQL::RuntimeQueries
 
   SETUP           = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
   CONTROL_TIMEOUT = POSTGRESQL_TIMEOUT.gsub("PostgreSQL's", "database's")
-  SQLITE_SETUP    = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT).sub("    __CRSQL_EXECUTE__", RuntimeControl::SQLITE_EXECUTE)
+  SQLITE_SETUP    = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT)
+    .sub("    def transaction(&)\n", "    def transaction(*, mode : Symbol? = nil, &)\n      return __crsql_transaction(mode) { |queries| yield queries } if mode\n")
+    .sub("    __CRSQL_EXECUTE__", RuntimeControl::SQLITE_TRANSACTION + RuntimeControl::SQLITE_EXECUTE)
   MYSQL_SETUP     = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_BYTES + RuntimeControl::MYSQL_EXECUTE)
 end

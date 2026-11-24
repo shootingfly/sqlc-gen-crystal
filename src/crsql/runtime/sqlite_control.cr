@@ -59,6 +59,31 @@ end
 
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
+  @__crsql_transaction_mode : Symbol? = nil
+
+  def __crsql_with_transaction_mode(mode : Symbol, &)
+    raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
+    @__crsql_transaction_mode = mode
+    begin
+      yield
+    ensure
+      @__crsql_transaction_mode = nil
+    end
+  end
+
+  def perform_begin_transaction
+    command = case @__crsql_transaction_mode
+              when :immediate then "BEGIN IMMEDIATE"
+              when :exclusive then "BEGIN EXCLUSIVE"
+              else                 "BEGIN DEFERRED"
+              end
+    prepared.exec(command)
+  rescue error
+    # crystal-db sets its logical flag before executing BEGIN. A competing
+    # writer may reject BEGIN IMMEDIATE; the same connection must remain usable.
+    @transaction = false
+    raise error
+  end
 
   def prepared
     SQLite3::CRSQLPreparedQueries.new(self)

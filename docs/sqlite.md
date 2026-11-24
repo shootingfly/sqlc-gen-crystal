@@ -72,6 +72,12 @@ sqlite_time_precision: nanoseconds
 
 这是存储格式选择：混合三位和九位小数字符串时，同一时刻的文本可能不相等。已有应用若依赖文本相等或索引比较，应先统一历史数据的格式，再启用该选项。该功能不会修改 SQLite 日期函数自身的精度；其他存储格式仍可使用自定义转换器。
 
+## 事务模式
+
+SQLite 可在根事务显式选择 `queries.transaction(mode: :immediate)`、`:deferred` 或 `:exclusive`，省略时仍使用延迟事务。立即事务在开始时就竞争写入资格；竞争失败不进入块，原连接可重新开始事务。独占事务在回滚日志模式下还会阻止其他连接读取，在预写式日志模式下与立即事务相同。
+
+模式只用于根事务。已有事务内继续调用无参数 `transaction` 创建保存点；显式传入模式会报错，不能改变已有事务，也不会更换连接。事务对象保留超时、取消和观测配置。规则见 [SQLite 官方事务模式](https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions)，双连接验证见 [事务模式测试](../spec/sqlite/transaction_modes_spec.cr)。
+
 ## 执行超时与取消
 
 ```crystal
