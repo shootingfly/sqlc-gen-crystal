@@ -24,6 +24,13 @@ class MySql::Connection
     MySql::Connection.new(@options, mysql_options, crsql_auth: true)
   end
 
+  def __crsql_require_utc : Nil
+    zone = query_one("SELECT @@session.time_zone", as: String)
+    unless zone == "+00:00"
+      raise DB::Error.new("MySQL temporal queries require session time_zone = '+00:00'; restore it before using generated queries")
+    end
+  end
+
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
   def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool)
@@ -99,6 +106,9 @@ class MySql::Connection
         packet.write_byte(0_u8)
       end
       __crsql_finish_auth(plugin, password, nonce, secure)
+      # The driver interprets binary calendar fields as UTC. TIMESTAMP must use
+      # the same session zone or the server silently shifts the stored instant.
+      unprepared.exec("SET SESSION time_zone = '+00:00'")
     rescue error
       begin
         @socket.close

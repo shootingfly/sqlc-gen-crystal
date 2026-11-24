@@ -46,3 +46,9 @@ CREATE TABLE native_values (
   optional_flags bit(64),
   optional_year year
 );
+
+CREATE TABLE temporal_values (
+  id bigint NOT NULL PRIMARY KEY,
+  moment timestamp(6) NOT NULL COMMENT '发生时间',
+  wall_clock datetime(6) NOT NULL COMMENT '本地时间'
+) COMMENT = '时间记录表';

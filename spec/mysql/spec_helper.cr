@@ -10,6 +10,7 @@ def with_mysql(&)
       tx.connection.exec("DELETE FROM type_values")
       tx.connection.exec("DELETE FROM exact_values")
       tx.connection.exec("DELETE FROM native_values")
+      tx.connection.exec("DELETE FROM temporal_values")
       yield Example::MySQLStore::Queries.new(tx), tx, db
       tx.rollback
     end

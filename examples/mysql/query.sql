@@ -78,3 +78,9 @@ SELECT COUNT(*) AS value
 FROM authors a CROSS JOIN authors b CROSS JOIN authors c
 CROSS JOIN authors d CROSS JOIN authors e CROSS JOIN authors f
 WHERE MOD(a.id + b.id + c.id + d.id + e.id + f.id, 17) = 0;
+
+-- name: InsertTemporalValue :exec
+INSERT INTO temporal_values (id, moment, wall_clock) VALUES (?, ?, ?);
+
+-- name: GetTemporalValue :one
+SELECT moment, wall_clock FROM temporal_values WHERE id = ?;
