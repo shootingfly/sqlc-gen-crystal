@@ -177,9 +177,25 @@ options:
 
 原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）通过驱动的长度编码文本读取，生成器在边界转换为 `JSON::Any`，支持对象、数组、标量及文档空值。数据库空值和文档中的空值会保留区别。需要保留超出 `JSON::Any` 数值能力的原始文本时，可显式配置 `db_type: json`、`crystal_type: String`，不经过文档解析。
 
-默认插入返回类型保留 `Int64`；完整无符号编号使用下节的显式配置。空间类型仍明确报错。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
+默认插入返回类型保留 `Int64`；完整无符号编号使用下节的显式配置。空间类型默认仍明确报错，可按下节使用显式覆盖。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
 
 MySQL `enum` 和 `set` 都使用字符串；sqlc 会把两者放入同一个枚举目录，生成器不将其转换成只能表示单个值的 Crystal 枚举。
+
+## 显式空间类型覆盖
+
+空间列可显式配置下列覆盖；默认映射不变，不会把空间值隐式转换为坐标或文本：
+
+```yaml
+overrides:
+  - column: spatial_values.shape
+    crystal_type: MySql::GeometryValue
+    db_read_type: Bytes
+    converter: MySql::GeometryValue
+```
+
+sqlc 1.31.1 的 MySQL 解析器不能直接解析空间声明。示例保留真实的 `schema.sql`，另用仅供编译的 `sqlc_schema.sql` 将空间列声明为二进制列，并逐列配置上面的覆盖。编译结构不能用于创建真实数据库，也不能省略空间列的覆盖；应用运行时仍访问真实空间列。此方式不表示 sqlc 已支持直接解析空间结构。`GeometryValue` 保留 MySQL 内部二进制，包括空间参考系统编号；`srid` 读取编号，`wkb` 返回标准几何二进制，`from_wkb(bytes, srid)` 将两者组合。它不会改变坐标轴顺序或变换坐标系，也不会将 MySQL 内部格式误当成标准几何二进制。需要文本时仍可在查询中显式调用空间转换函数。
+
+容器检查最小头部和字节序，完整几何及坐标合法性由服务器校验。可空值、参数记录、事务和嵌套回滚遵循普通生成方法的规则。见 [空间示例](../examples/mysql/spatial)、[实库测试](../spec/mysql/spatial_spec.cr) 和 [MySQL 官方空间格式](https://dev.mysql.com/doc/refman/8.4/en/gis-data-formats.html)。
 
 ## 完整无符号插入结果
 

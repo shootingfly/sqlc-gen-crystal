@@ -26,6 +26,54 @@
   record MySql::UnsignedExecResult, rows_affected : Int64, last_insert_id : UInt64
 {% end %}
 
+{% unless MySql.has_constant?(:GeometryValue) %}
+  # MySQL internal geometry is a little-endian SRID followed by standard WKB.
+  # Preserve it rather than interpreting coordinates or changing axis order.
+  struct MySql::GeometryValue
+    getter bytes : Bytes
+
+    def initialize(bytes : Bytes)
+      unless bytes.size >= 9 && {0_u8, 1_u8}.includes?(bytes[4])
+        raise ArgumentError.new("Invalid MySQL geometry header")
+      end
+      @bytes = bytes.dup
+    end
+
+    def srid : UInt32
+      IO::Memory.new(bytes).read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+    end
+
+    def wkb : Bytes
+      bytes[4, bytes.size - 4].dup
+    end
+
+    def self.from_wkb(value : Bytes, srid : UInt32 = 0_u32) : self
+      io = IO::Memory.new
+      io.write_bytes(srid, IO::ByteFormat::LittleEndian)
+      io.write(value)
+      new(io.to_slice)
+    end
+
+    def self.from_db(value : Bytes) : self
+      new(value)
+    end
+
+    def self.to_db(value : self) : Bytes
+      value.bytes
+    end
+  end
+{% end %}
+
+struct MySql::Type::Geometry
+  def self.read(packet)
+    packet.read_blob
+  end
+
+  def self.parse(value : ::String)
+    value.to_slice
+  end
+end
+
 # Large expression results can use the size-specific blob codes. Their wire
 # format is identical to BLOB; collation still distinguishes text from bytes.
 {% for name in %w(TinyBlob MediumBlob LongBlob) %}
