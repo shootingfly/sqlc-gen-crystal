@@ -117,6 +117,7 @@ sql:
           module: Example::SQLiteStore
           emit_table_models: true
           emit_params_struct: true
+          sqlite_time_precision: nanoseconds
           nullable_results:
             GetOptionalText: [value]
             GetAuthorWithOptionalTypes: [value]

@@ -1,4 +1,5 @@
 module CrSQL::RuntimeMySQL
+  TIME           = {{ read_file("#{__DIR__}/runtime/mysql_time.cr") }}
   AUTH           = {{ read_file("#{__DIR__}/runtime/mysql_auth.cr") }}
   TYPES          = {{ read_file("#{__DIR__}/runtime/mysql_types.cr") }}
   JSON_CONVERTER = <<-'CRYSTAL'

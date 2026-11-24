@@ -214,7 +214,7 @@ plugins:
 
 这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
-插件选项包括 `module`、`emit_table_models`、`emit_params_struct`、`emit_sql_as_comment`、`requires`、`overrides`、`rename` 和 `nullable_results`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+插件选项包括 `module`、`emit_table_models`、`emit_params_struct`、`emit_sql_as_comment`、`requires`、`overrides`、`rename`、`nullable_results` 和 `sqlite_time_precision`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 
 ## 数据库枚举与类型覆盖
 

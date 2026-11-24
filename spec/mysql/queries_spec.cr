@@ -160,6 +160,21 @@ describe Example::MySQLStore::Queries do
     end
   end
 
+  it "preserves signed TIME magnitudes and microseconds at database limits" do
+    with_mysql do |queries|
+      maximum = 838.hours + 59.minutes + 59.seconds + 999_999.microseconds
+      [0.seconds, 123_456.microseconds, -25.hours - 123_456.microseconds, maximum, -maximum].each do |duration|
+        queries.echo_duration(duration: duration).value.should eq(duration)
+      end
+      queries.echo_duration(duration: -1.nanosecond).value.should eq(0.seconds)
+      moment = Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_456_789)
+      local = moment.in(Time::Location.fixed("fixed", 8 * 3600))
+      queries.echo_moment(moment: local).value.should eq(Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_456_000))
+      expect_raises(ArgumentError, /exceeds/) { queries.echo_duration(duration: maximum + 1.microsecond) }
+      queries.list_authors.should be_empty
+    end
+  end
+
   it "reports query observations and rejects unsupported timeouts" do
     with_mysql do |queries|
       events = [] of Example::MySQLStore::QueryEvent

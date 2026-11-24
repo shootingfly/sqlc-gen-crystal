@@ -109,7 +109,7 @@ FROM exact_values WHERE id = sqlc.arg(id);
 
 原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）通过驱动的长度编码文本读取，生成器在边界转换为 `JSON::Any`，支持对象、数组、标量及文档空值。数据库空值和文档中的空值会保留区别。需要保留超出 `JSON::Any` 数值能力的原始文本时，可显式配置 `db_type: json`、`crystal_type: String`，不经过文档解析。
 
-`DB::ExecResult.last_insert_id` 和 `:execlastid` 仍是 `Int64`，不能用来返回超过其上限的自增编号；这不影响显式传入和查询 `UInt64` 业务编号。空间类型仍明确报错。日期零值、时间范围和时间精度仍受驱动时间实现限制。
+`DB::ExecResult.last_insert_id` 和 `:execlastid` 仍是 `Int64`，不能用来返回超过其上限的自增编号；这不影响显式传入和查询 `UInt64` 业务编号。空间类型仍明确报错。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
 
 MySQL `enum` 和 `set` 都使用字符串；sqlc 会把两者放入同一个枚举目录，生成器不将其转换成只能表示单个值的 Crystal 枚举。
 

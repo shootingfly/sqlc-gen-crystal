@@ -1,4 +1,18 @@
 module CrSQL::RuntimeTypes
+  SQLITE_PRECISE_TIME = <<-'CRYSTAL'
+    private module SQLiteTimeConverter
+      def self.from_db(value : String) : Time
+        format = value.includes?('.') ? "%F %H:%M:%S.%N" : "%F %H:%M:%S"
+        Time.parse(value, format, location: Time::Location::UTC)
+      end
+
+      def self.to_db(value : Time) : String
+        value.in(Time::Location::UTC).to_s("%F %H:%M:%S.%N")
+      end
+    end
+
+  CRYSTAL
+
   TIME = <<-'CRYSTAL'
     struct TimeOfDay
       getter microseconds : Int64
