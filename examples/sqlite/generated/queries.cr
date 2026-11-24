@@ -11,6 +11,25 @@ require "log"
   end
 {% end %}
 
+{% unless LibSQLite3.has_constant?(:CRSQL_EXTENDED_ERROR_BINDING) %}
+  lib LibSQLite3
+    CRSQL_EXTENDED_ERROR_BINDING = 1
+    fun crsql_extended_errcode = sqlite3_extended_errcode(db : SQLite3) : Int32
+  end
+{% end %}
+
+# Capture the extended code before result/transaction cleanup changes the
+# connection's error state. Keep the driver's primary code and exception class.
+class SQLite3::Exception
+  getter extended_code : Int32
+
+  def initialize(db)
+    @extended_code = LibSQLite3.crsql_extended_errcode(db)
+    @code = LibSQLite3.errcode(db)
+    super(String.new(LibSQLite3.errmsg(db)))
+  end
+end
+
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
 
@@ -45,6 +64,16 @@ class SQLite3::Connection
 
   def perform_rollback_savepoint(name)
     self.prepared.exec("ROLLBACK TO #{name}") if LibSQLite3.crsql_get_autocommit(self) == 0
+  end
+end
+
+class SQLite3::Statement
+  protected def perform_exec(args : Enumerable) : DB::ExecResult
+    previous_def
+  ensure
+    # Failed cached writes must release their old snapshot before rollback and
+    # the next transaction. Preserve the exception captured before this reset.
+    LibSQLite3.reset(self)
   end
 end
 

@@ -81,6 +81,38 @@ controlled.list_authors
 
 机制与边界见 [SQLite 进度回调](https://www.sqlite.org/c3ref/progress_handler.html) 和 [事务内错误处理](https://www.sqlite.org/lang_transaction.html#response_to_errors_within_a_transaction)，验证见 [执行控制测试](../spec/sqlite/control_spec.cr)。
 
+## 并发错误与事务重试
+
+`SQLite3::Exception` 保留驱动原有的异常类型、消息和基本 `code`，并增加 `extended_code`。扩展码在异常创建时保存，结果释放、事务回滚及后续查询不会覆盖它。适配会在写语句结束时重置缓存语句，释放旧快照，保证重新开始事务后的重试能够恢复。常见值为：
+
+| 情况 | 基本码 | 扩展码 | 处理 |
+| --- | --- | --- | --- |
+| 普通写锁竞争 | 5 | 5 | 按业务需要等待或退出事务后重试 |
+| 过期读快照转写入 | 5 | 517 | 结束旧事务，从新快照重试整个事务 |
+| 必填字段为空 | 19 | 1299 | 修正输入 |
+| 唯一索引冲突 | 19 | 2067 | 处理业务冲突 |
+
+已有读事务中，另一连接提交了写入后，当前事务再尝试写入可能发生扩展码 517。增加 `busy_timeout`、重复失败语句或只重开保存点都不能更新旧快照。以下示例对根查询对象最多尝试三次，每次重新读取并计算：
+
+```crystal
+root = App::Store::Queries.new(db)
+attempts = 0
+loop do
+  attempts += 1
+  begin
+    root.transaction do |tx|
+      author = tx.get_author(id: author_id)
+      tx.rename_author(id: author_id, name: author.name + suffix)
+    end
+    break
+  rescue error : SQLite3::Exception
+    raise error unless error.extended_code == 517 && attempts < 3
+  end
+end
+```
+
+生成器不自动重试写入。重试块应只包含可回滚的数据库操作，对外发送消息等副作用放在提交成功后。其他错误和取消原样交给调用方处理；观测事件保留同一个异常对象。原生规则见 [SQLite 隔离说明](https://www.sqlite.org/isolation.html) 和 [扩展错误码](https://www.sqlite.org/rescode.html)，实库验证见 [事务恢复测试](../spec/sqlite/error_recovery_spec.cr)。
+
 ## 验证
 
 ```sh

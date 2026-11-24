@@ -69,6 +69,7 @@ describe "SQLite file databases" do
                 competing.create_author(name: "blocked", bio: nil)
               end
               error.code.should eq(LibSQLite3::Code::BUSY.value)
+              error.extended_code.should eq(5)
               # Check that the configured wait was used, without an upper timing bound.
               (Time.instant - started).should be >= 25.milliseconds
             end
