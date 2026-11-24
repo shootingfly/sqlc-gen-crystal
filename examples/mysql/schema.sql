@@ -14,6 +14,7 @@ CREATE TABLE type_values (
   single_value float NOT NULL,
   double_value double NOT NULL,
   amount decimal(12, 2) NOT NULL,
+  optional_amount decimal(12, 2),
   flag boolean NOT NULL,
   payload varbinary(255) NOT NULL,
   fixed_payload binary(3),
@@ -23,4 +24,9 @@ CREATE TABLE type_values (
   duration time(6) NOT NULL,
   status enum('active', 'inactive') NOT NULL,
   tags set('a', 'b') NOT NULL
+);
+
+CREATE TABLE exact_values (
+  id bigint NOT NULL PRIMARY KEY,
+  amount decimal(30, 12) NOT NULL
 );

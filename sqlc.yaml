@@ -101,6 +101,10 @@ sql:
           module: Example::MySQLStore
           emit_table_models: true
           emit_params_struct: true
+          # This example intentionally accepts the driver's floating-point decimal values.
+          overrides:
+            - db_type: decimal
+              crystal_type: Float64
   - engine: sqlite
     schema: examples/sqlite/schema.sql
     queries: examples/sqlite/query.sql

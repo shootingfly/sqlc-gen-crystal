@@ -51,6 +51,22 @@ describe Example::SQLiteStore::Queries do
     end
   end
 
+  it "reuses the same slice across occurrences and preserves surrounding parameters" do
+    with_sqlite do |queries|
+      first = queries.create_author(name: "Ada", bio: nil).id
+      second = queries.create_author(name: "Grace", bio: "Ada").id
+      excluded = queries.create_author(name: "excluded", bio: "Ada").id
+      queries.authors_by_repeated_ids(ids: [first, second]).map(&.id).should eq([first, second])
+      params = Example::SQLiteStore::AuthorsByRepeatedMixedListsParams.new("excluded", [first, excluded], [second], "Ada")
+      queries.authors_by_repeated_mixed_lists(params).map(&.id).should eq([first, second])
+      rows = [] of Int64
+      queries.authors_by_repeated_mixed_lists(params) { |row| rows << row.id }
+      rows.should eq([first, second])
+      queries.authors_by_repeated_ids(ids: [second]).map(&.id).should eq([second])
+      expect_raises(ArgumentError, /must not be empty/) { queries.authors_by_repeated_ids(ids: [] of Int64) }
+    end
+  end
+
   it "round trips native values and nullable parameter records" do
     with_sqlite do |queries|
       moment = Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_456_000)

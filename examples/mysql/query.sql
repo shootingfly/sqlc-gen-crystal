@@ -34,3 +34,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: GetTypes :one
 SELECT * FROM type_values WHERE id = ?;
+
+-- name: InsertExactValue :exec
+INSERT INTO exact_values (id, amount)
+VALUES (sqlc.arg(id), CAST(sqlc.arg(amount) AS CHAR));
+
+-- name: GetExactValue :one
+SELECT id, CAST(amount AS CHAR) AS amount FROM exact_values WHERE id = sqlc.arg(id);

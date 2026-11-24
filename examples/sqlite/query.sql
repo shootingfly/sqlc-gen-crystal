@@ -36,3 +36,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?, sqlc.narg(optional_value));
 
 -- name: GetTypes :one
 SELECT * FROM type_values WHERE id = ?;
+
+-- name: AuthorsByRepeatedIds :many
+SELECT id, name, bio FROM authors
+WHERE id IN (sqlc.slice('ids')) OR id IN (sqlc.slice('ids'))
+ORDER BY id;
+
+-- name: AuthorsByRepeatedMixedLists :many
+SELECT id, name, bio FROM authors
+WHERE name <> sqlc.arg(excluded)
+AND (id IN (sqlc.slice('ids')) OR id IN (sqlc.slice('other_ids')) OR id IN (sqlc.slice('ids')))
+AND (name = sqlc.arg(name) OR bio = sqlc.arg(name))
+ORDER BY id;

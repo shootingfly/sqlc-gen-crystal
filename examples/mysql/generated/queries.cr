@@ -139,6 +139,7 @@ module Example::MySQLStore
     getter single_value : Float32
     getter double_value : Float64
     getter amount : Float64
+    getter optional_amount : Float64?
     getter flag : Int8
     getter payload : Bytes
     getter fixed_payload : Bytes?
@@ -149,11 +150,34 @@ module Example::MySQLStore
     getter status : String
     getter tags : String
 
-    def initialize(@id : Int64, @tiny : Int8, @small : Int16, @medium : Int32, @regular : Int32, @large : Int64, @single_value : Float32, @double_value : Float64, @amount : Float64, @flag : Int8, @payload : Bytes, @fixed_payload : Bytes?, @blob_payload : Bytes?, @day : Time, @moment : Time, @duration : Time::Span, @status : String, @tags : String)
+    def initialize(@id : Int64, @tiny : Int8, @small : Int16, @medium : Int32, @regular : Int32, @large : Int64, @single_value : Float32, @double_value : Float64, @amount : Float64, @optional_amount : Float64?, @flag : Int8, @payload : Bytes, @fixed_payload : Bytes?, @blob_payload : Bytes?, @day : Time, @moment : Time, @duration : Time::Span, @status : String, @tags : String)
     end
   end
 
   struct GetTypesParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct InsertExactValueParams
+    getter id : Int64
+    getter amount : String
+
+    def initialize(@id : Int64, @amount : String)
+    end
+  end
+
+  struct GetExactValueRow
+    getter id : Int64
+    getter amount : String
+
+    def initialize(@id : Int64, @amount : String)
+    end
+  end
+
+  struct GetExactValueParams
     getter id : Int64
 
     def initialize(@id : Int64)
@@ -519,7 +543,7 @@ module Example::MySQLStore
       end
     end
 
-    GET_TYPES_SQL = "SELECT id, tiny, small, medium, regular, large, single_value, double_value, amount, flag, payload, fixed_payload, blob_payload, day, moment, duration, status, tags FROM type_values WHERE id = ?"
+    GET_TYPES_SQL = "SELECT id, tiny, small, medium, regular, large, single_value, double_value, amount, optional_amount, flag, payload, fixed_payload, blob_payload, day, moment, duration, status, tags FROM type_values WHERE id = ?"
 
     # Source: "query.sql"
     def get_types(params : GetTypesParams) : TypeValuesRow
@@ -536,7 +560,7 @@ module Example::MySQLStore
       __crsql_observe("GetTypes") do
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one(GET_TYPES_SQL, id) do |__sqlc_rs|
-            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
+            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
           end
         end
       end
@@ -547,7 +571,58 @@ module Example::MySQLStore
       __crsql_observe("GetTypes") do
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one?(GET_TYPES_SQL, id) do |__sqlc_rs|
-            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
+            TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
+          end
+        end
+      end
+    end
+
+    INSERT_EXACT_VALUE_SQL = "INSERT INTO exact_values (id, amount)\nVALUES (?, CAST(? AS CHAR))"
+
+    # Source: "query.sql"
+    def insert_exact_value(params : InsertExactValueParams) : Nil
+      self.insert_exact_value(id: params.id, amount: params.amount)
+    end
+
+    # Source: "query.sql"
+    def insert_exact_value(*, id : Int64, amount : String) : Nil
+      __crsql_observe("InsertExactValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(INSERT_EXACT_VALUE_SQL, id, amount)
+          nil
+        end
+      end
+    end
+
+    GET_EXACT_VALUE_SQL = "SELECT id, CAST(amount AS CHAR) AS amount FROM exact_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_exact_value(params : GetExactValueParams) : GetExactValueRow
+      self.get_exact_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_exact_value?(params : GetExactValueParams) : GetExactValueRow?
+      self.get_exact_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_exact_value(*, id : Int64) : GetExactValueRow
+      __crsql_observe("GetExactValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_EXACT_VALUE_SQL, id) do |__sqlc_rs|
+            GetExactValueRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_exact_value?(*, id : Int64) : GetExactValueRow?
+      __crsql_observe("GetExactValue") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_EXACT_VALUE_SQL, id) do |__sqlc_rs|
+            GetExactValueRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
           end
         end
       end
