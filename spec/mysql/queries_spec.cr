@@ -8,6 +8,7 @@ private def with_mysql(&)
     db.transaction do |tx|
       tx.connection.exec("DELETE FROM authors")
       tx.connection.exec("DELETE FROM type_values")
+      tx.connection.exec("DELETE FROM exact_values")
       yield Example::MySQLStore::Queries.new(tx), tx, db
       tx.rollback
     end
@@ -81,6 +82,9 @@ describe Example::MySQLStore::Queries do
       row.single_value.should eq(1.5_f32)
       row.double_value.should eq(2.5)
       row.amount.should be_close(123.45, 0.00001)
+      row.optional_amount.should be_nil
+      tx.connection.exec("UPDATE type_values SET optional_amount = ? WHERE id = 1", 12.5)
+      queries.get_types(id: 1_i64).optional_amount.should eq(12.5)
       row.flag.should eq(1_i8)
       row.payload.should eq(Bytes[0, 255, 42])
       row.fixed_payload.should be_nil
@@ -94,6 +98,16 @@ describe Example::MySQLStore::Queries do
       row.duration.should eq(25.hours)
       row.status.should eq("active")
       row.tags.should eq("a,b")
+    end
+  end
+
+  it "round trips decimal strings beyond Float64 precision without changing digits" do
+    with_mysql do |queries|
+      ["9007199254740993.123456789012", "999999999999999999.999999999999", "-9007199254740993.123456789012", "0.000000000001"].each_with_index do |amount, index|
+        id = index.to_i64 + 1
+        queries.insert_exact_value(id: id, amount: amount)
+        queries.get_exact_value(id: id).amount.should eq(amount)
+      end
     end
   end
 

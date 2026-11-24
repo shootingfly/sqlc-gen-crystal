@@ -138,6 +138,23 @@ module Example::SQLiteStore
     end
   end
 
+  struct AuthorsByRepeatedIdsParams
+    getter ids : Array(Int64)
+
+    def initialize(@ids : Array(Int64))
+    end
+  end
+
+  struct AuthorsByRepeatedMixedListsParams
+    getter excluded : String
+    getter ids : Array(Int64)
+    getter other_ids : Array(Int64)
+    getter name : String
+
+    def initialize(@excluded : String, @ids : Array(Int64), @other_ids : Array(Int64), @name : String)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -589,6 +606,160 @@ module Example::SQLiteStore
           __crsql_executor.query_one?(GET_TYPES_SQL, id) do |__sqlc_rs|
             TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int64), __sqlc_rs.read(Float64), __sqlc_rs.read(Bool), __sqlc_rs.read(Bytes), __sqlc_rs.read(String), __sqlc_rs.read(Time), __sqlc_rs.read(String?))
           end
+        end
+      end
+    end
+
+    AUTHORS_BY_REPEATED_IDS_SQL = "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/?) OR id IN (/*SLICE:ids*/?)\nORDER BY id"
+
+    # Source: "query.sql"
+    def authors_by_repeated_ids(params : AuthorsByRepeatedIdsParams) : Array(AuthorsRow)
+      self.authors_by_repeated_ids(ids: params.ids)
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_ids(params : AuthorsByRepeatedIdsParams, &) : Nil
+      self.authors_by_repeated_ids(ids: params.ids) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_ids(*, ids : Array(Int64)) : Array(AuthorsRow)
+      __crsql_observe("AuthorsByRepeatedIds") do
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ")\nORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_ids(*, ids : Array(Int64), &) : Nil
+      __crsql_observe("AuthorsByRepeatedIds") do
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ")\nORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+          nil
+        end
+      end
+    end
+
+    AUTHORS_BY_REPEATED_MIXED_LISTS_SQL = "SELECT id, name, bio FROM authors\nWHERE name <> ?1\nAND (id IN (/*SLICE:ids*/?) OR id IN (/*SLICE:other_ids*/?) OR id IN (/*SLICE:ids*/?))\nAND (name = ?4 OR bio = ?4)\nORDER BY id"
+
+    # Source: "query.sql"
+    def authors_by_repeated_mixed_lists(params : AuthorsByRepeatedMixedListsParams) : Array(AuthorsRow)
+      self.authors_by_repeated_mixed_lists(excluded: params.excluded, ids: params.ids, other_ids: params.other_ids, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_mixed_lists(params : AuthorsByRepeatedMixedListsParams, &) : Nil
+      self.authors_by_repeated_mixed_lists(excluded: params.excluded, ids: params.ids, other_ids: params.other_ids, name: params.name) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_mixed_lists(*, excluded : String, ids : Array(Int64), other_ids : Array(Int64), name : String) : Array(AuthorsRow)
+      __crsql_observe("AuthorsByRepeatedMixedLists") do
+        __crsql_dynamic_value_0 = excluded
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        raise ArgumentError.new("sqlc.slice parameter other_ids must not be empty") if other_ids.empty?
+        __crsql_dynamic_value_2 = other_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_3 = name
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first) | typeof(__crsql_dynamic_value_3)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_0)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_1)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_2)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_1)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_3)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_3)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE name <> "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << "\nAND (id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:other_ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_2.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << "))\nAND (name = "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << " OR bio = "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << ")\nORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def authors_by_repeated_mixed_lists(*, excluded : String, ids : Array(Int64), other_ids : Array(Int64), name : String, &) : Nil
+      __crsql_observe("AuthorsByRepeatedMixedLists") do
+        __crsql_dynamic_value_0 = excluded
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        raise ArgumentError.new("sqlc.slice parameter other_ids must not be empty") if other_ids.empty?
+        __crsql_dynamic_value_2 = other_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_3 = name
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first) | typeof(__crsql_dynamic_value_3)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_0)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_1)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_2)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_1)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_3)
+        __crsql_dynamic_args.push(__crsql_dynamic_value_3)
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE name <> "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << "\nAND (id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:other_ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_2.size, "?").join(", ")
+          __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << "))\nAND (name = "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << " OR bio = "
+          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << ")\nORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+          nil
         end
       end
     end

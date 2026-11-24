@@ -48,7 +48,7 @@ end
 | `bigint` | `Int64` |
 | `float` | `Float32` |
 | `double`、`real` | `Float64` |
-| `decimal`、`numeric` | `Float64` |
+| `decimal`、`numeric` | 默认拒绝隐式有损映射；显式覆盖后可使用 `Float64` |
 | `char`、`varchar`、各类文本 | `String` |
 | `binary`、`varbinary`、各类二进制大对象 | `Bytes` |
 | `date`、`datetime`、`timestamp` | `Time` |
@@ -57,7 +57,37 @@ end
 
 MySQL 的 `boolean` 是 `tinyint` 别名，sqlc 通常报告为 `tinyint`，因此生成 `Int8`，与驱动读取结果一致。如需 `Bool`，使用类型覆盖和转换器。
 
-`decimal` 在当前驱动中读取为浮点数，会损失十进制精度。精确金额建议查询时 `CAST(amount AS CHAR)`，按字符串读取后自行转换；对原始列配置转换器不能恢复驱动已经丢失的精度。
+## 精确数值策略
+
+`decimal`、`numeric` 默认在生成阶段报错，参数和结果列都适用。当前驱动会先将它们解析为 `Float64`，生成器无法在解析后恢复十进制精度。
+
+如果业务明确接受浮点误差，在对应代码生成配置的 `options` 下显式设置：
+
+```yaml
+options:
+  module: App::Store
+  overrides:
+    - db_type: decimal
+      crystal_type: Float64
+```
+
+也可以使用列级覆盖，只为选定列接受有损读取。可空列仍生成 `Float64?`。如果为金额定义自有类型和转换器，必须显式声明 `db_read_type: Float64`；这同样是接受有损读取，转换器不能恢复丢失的数字。将原始十进制列配置为 `db_read_type: String` 会报错，因为驱动实际返回浮点数。
+
+需要精确数值时，在读写语句中显式使用字符串路径。以下示例针对非空的十进制金额列，生成的 `amount` 参数和结果都是 `String`：
+
+```sql
+-- name: InsertExactValue :exec
+INSERT INTO exact_values (id, amount)
+VALUES (sqlc.arg(id), CAST(sqlc.arg(amount) AS CHAR));
+
+-- name: GetExactValue :one
+SELECT id, CAST(amount AS CHAR) AS amount
+FROM exact_values WHERE id = sqlc.arg(id);
+```
+
+调用时传入例如 `"9007199254740993.123456789012"`，不经过 `Float64`。写入由数据库将字符串转换为目标十进制列，读取由数据库输出十进制字符串。可自行在应用中把字符串转换为精确数值类型。转换表达式的可空性仍由 sqlc 推导，涉及可空列时应核对生成结果的可空类型。
+
+完整示例同时演示了显式接受浮点误差和精确字符串往返；后者通过超过浮点精度范围的正数、负数、边界数值及最小小数实库测试。
 
 当前驱动不能正确读写无符号整数，生成器根据 sqlc 的 `unsigned` 元数据拒绝这类列。可在查询中显式转换到有符号范围内的类型。`bit`、`year`、空间类型和原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）类型也默认报错；需要显式转换到驱动支持的类型。日期零值、时间范围和时间精度受驱动本身限制。
 
@@ -75,6 +105,6 @@ make check
 
 已在 MySQL 8.4.5、crystal-mysql 0.18.0 上通过实库验证。
 
-测试会删除测试库中 `authors` 和 `type_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
+测试会删除测试库中 `authors`、`type_values` 和 `exact_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 
 动态列表约定依据 [sqlc 官方宏文档](https://docs.sqlc.dev/en/latest/reference/macros.html)，执行注解见 [sqlc 官方查询注解](https://docs.sqlc.dev/en/latest/reference/query-annotations.html)。

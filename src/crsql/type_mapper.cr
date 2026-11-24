@@ -26,7 +26,7 @@ module CrSQL
       "float" => "Float32", "double" => "Float64", "real" => "Float64",
       "decimal" => "Float64", "numeric" => "Float64",
       "bool" => "Bool", "boolean" => "Bool",
-      "char" => "String", "varchar" => "String", "text" => "String",
+      "char" => "String", "varchar" => "String", "var_string" => "String", "text" => "String",
       "tinytext" => "String", "mediumtext" => "String", "longtext" => "String",
       "binary" => "Bytes", "varbinary" => "Bytes", "blob" => "Bytes",
       "tinyblob" => "Bytes", "mediumblob" => "Bytes", "longblob" => "Bytes",
@@ -154,6 +154,11 @@ module CrSQL
       @uses_time = true if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
       if rule = override_for(column, table)
         read_type = rule.db_read_type || wire_type(column)
+        if mysql_decimal?(column)
+          unless read_type == "Float64" && (rule.crystal_type == "Float64" || rule.db_read_type == "Float64")
+            raise Error.new("crystal-mysql reads DECIMAL/NUMERIC as Float64 (lossy); explicitly configure Float64 or cast to CHAR for lossless strings")
+          end
+        end
         if rule.converter.nil? && rule.crystal_type != read_type
           raise Error.new("Override #{rule.crystal_type} needs a converter: the driver reads #{read_type}")
         end
@@ -169,8 +174,15 @@ module CrSQL
         return Resolution.new(array_type(type, column), array_type(type, column)) if column.is_array
         return Resolution.new(type, "Bytes", type)
       end
+      if mysql_decimal?(column)
+        raise Error.new("MySQL DECIMAL/NUMERIC requires an explicit Float64 override (lossy); cast to CHAR for lossless strings")
+      end
       type = wire_type(column)
       Resolution.new(type, type)
+    end
+
+    private def mysql_decimal?(column) : Bool
+      @engine == "mysql" && %w(decimal numeric).includes?(column.type.name.downcase)
     end
 
     private def nullable(type, column)

@@ -431,7 +431,17 @@ module CrSQL
       slot = 0
       placeholders = SQL.tokens(query.text, mysql: !sqlite, sqlite: sqlite).select { |token| token.text == "?" }.map do |token|
         digits = sqlite ? /\A[0-9]+/.match(query.text.byte_slice(token.offset + 1)).try(&.[0]) : nil
-        number = digits ? digits.to_i : slot + 1
+        # SQLite emits repeated slice placeholders without a numeric suffix.
+        # Resolve their compiler marker against metadata instead of allocating
+        # a fresh slot for each occurrence of the same named parameter.
+        marker = sqlite ? /\/\*SLICE:([^*]+)\*\/\s*\z/.match(query.text.byte_slice(0, token.offset)) : nil
+        number = if marker
+                   parameter = params.find { |param| param.column.is_sqlc_slice && param.column.name == marker[1] }
+                   raise Error.new("Unknown sqlc.slice parameter #{marker[1].inspect}") unless parameter
+                   parameter.number
+                 else
+                   digits ? digits.to_i : slot + 1
+                 end
         slot = Math.max(slot, number)
         {SQL::Token.new("?", token.offset, 1 + (digits.try(&.bytesize) || 0)), number - 1}
       end
