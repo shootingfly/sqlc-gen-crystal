@@ -441,6 +441,37 @@ module Example::SQLiteStore
     end
   end
 
+  struct UpsertAuthorParams
+    getter id : Int64
+    getter name : String
+
+    def initialize(@id : Int64, @name : String)
+    end
+  end
+
+  struct IgnoreAuthorParams
+    getter id : Int64
+    getter name : String
+
+    def initialize(@id : Int64, @name : String)
+    end
+  end
+
+  struct IgnoreAuthorResultParams
+    getter id : Int64
+    getter name : String
+
+    def initialize(@id : Int64, @name : String)
+    end
+  end
+
+  struct RenameAllAuthorsParams
+    getter name : String
+
+    def initialize(@name : String)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -1279,6 +1310,127 @@ module Example::SQLiteStore
           __crsql_executor.query_one?(GET_CALENDAR_VALUE_SQL, id) do |__sqlc_rs|
             CalendarValuesRow.new(__sqlc_rs.read(Int64), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), SQLiteTimeConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), SQLiteTimeConverter))
           end
+        end
+      end
+    end
+
+    UPSERT_AUTHOR_SQL = "INSERT INTO authors (id, name) VALUES (?1, ?2)\nON CONFLICT(id) DO UPDATE SET name = excluded.name\nRETURNING id, name, bio"
+
+    # Source: "query.sql"
+    def upsert_author(params : UpsertAuthorParams) : AuthorsRow
+      self.upsert_author(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def upsert_author?(params : UpsertAuthorParams) : AuthorsRow?
+      self.upsert_author?(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def upsert_author(*, id : Int64, name : String) : AuthorsRow
+      __crsql_observe("UpsertAuthor") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(UPSERT_AUTHOR_SQL, id, name) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def upsert_author?(*, id : Int64, name : String) : AuthorsRow?
+      __crsql_observe("UpsertAuthor") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(UPSERT_AUTHOR_SQL, id, name) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    IGNORE_AUTHOR_SQL = "INSERT INTO authors (id, name) VALUES (?1, ?2)\nON CONFLICT(id) DO NOTHING RETURNING id, name, bio"
+
+    # Source: "query.sql"
+    def ignore_author(params : IgnoreAuthorParams) : AuthorsRow
+      self.ignore_author(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def ignore_author?(params : IgnoreAuthorParams) : AuthorsRow?
+      self.ignore_author?(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def ignore_author(*, id : Int64, name : String) : AuthorsRow
+      __crsql_observe("IgnoreAuthor") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(IGNORE_AUTHOR_SQL, id, name) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def ignore_author?(*, id : Int64, name : String) : AuthorsRow?
+      __crsql_observe("IgnoreAuthor") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(IGNORE_AUTHOR_SQL, id, name) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    IGNORE_AUTHOR_RESULT_SQL = "INSERT INTO authors (id, name) VALUES (?1, ?2)\nON CONFLICT(id) DO NOTHING"
+
+    # Source: "query.sql"
+    def ignore_author_result(params : IgnoreAuthorResultParams) : DB::ExecResult
+      self.ignore_author_result(id: params.id, name: params.name)
+    end
+
+    # Source: "query.sql"
+    def ignore_author_result(*, id : Int64, name : String) : DB::ExecResult
+      __crsql_observe("IgnoreAuthorResult") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(IGNORE_AUTHOR_RESULT_SQL, id, name)
+        end
+      end
+    end
+
+    RENAME_ALL_AUTHORS_SQL = "UPDATE authors SET name = ?1 RETURNING id, name, bio"
+
+    # Source: "query.sql"
+    def rename_all_authors(params : RenameAllAuthorsParams) : Array(AuthorsRow)
+      self.rename_all_authors(name: params.name)
+    end
+
+    # Source: "query.sql"
+    def rename_all_authors(params : RenameAllAuthorsParams, &) : Nil
+      self.rename_all_authors(name: params.name) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def rename_all_authors(*, name : String) : Array(AuthorsRow)
+      __crsql_observe("RenameAllAuthors") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(RENAME_ALL_AUTHORS_SQL, name) do |__sqlc_rs|
+            AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def rename_all_authors(*, name : String, &) : Nil
+      __crsql_observe("RenameAllAuthors") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(RENAME_ALL_AUTHORS_SQL, name) do |__sqlc_rs|
+            yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+          nil
         end
       end
     end

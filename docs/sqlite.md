@@ -36,6 +36,12 @@ end
 
 `sqlc.slice` 展开为独立占位符，空列表报错。支持多个列表、同一个 `sqlc.slice('ids')` 多次出现及重复编号参数，例如两个位置共用同一个 `?3`。展开时按出现位置绑定参数，不会把字符串、注释或标识符中的问号识别成参数。参数数量限制由链接的 SQLite 库检查。
 
+## 冲突写入和返回结果
+
+支持 `ON CONFLICT DO UPDATE` 和 `DO NOTHING` 配合 `RETURNING`。忽略分支不返回行，严格单行方法抛出 `DB::NoResultsError`，可空方法返回 `nil`。忽略写入的影响行数为零，但最后插入行号可能仍是连接上此前成功插入的行号，不能据此判断本次是否插入。
+
+多行 `RETURNING` 在开始返回结果前已经执行全部修改；逐行读取提前退出仍须关闭结果集，但不会撤销其他行的写入。需要撤销时使用调用方事务。返回字段不包含后置触发器对行的再次修改，也不保证返回行顺序。依据 [SQLite 返回规则](https://www.sqlite.org/lang_returning.html)，验证见 [冲突写入和返回测试](../spec/sqlite/conflict_writes_spec.cr)。
+
 ## 类型映射
 
 映射依据 [Crystal SQLite 驱动源码](https://github.com/crystal-lang/crystal-sqlite3/blob/v0.24.0/src/sqlite3/result_set.cr) 和 [SQLite 官方类型说明](https://www.sqlite.org/datatype3.html)。可空列自动添加 `?`。

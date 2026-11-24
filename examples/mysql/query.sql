@@ -115,3 +115,10 @@ VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
 -- name: CountPreciseInsert :execrows
 INSERT INTO precise_values (amount, optional_amount)
 VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
+
+-- name: UpsertAuthor :execresult
+INSERT INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name))
+ON DUPLICATE KEY UPDATE name = sqlc.arg(updated_name);
+
+-- name: IgnoreAuthor :execresult
+INSERT IGNORE INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name));

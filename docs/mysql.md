@@ -67,6 +67,10 @@ controlled.list_authors
 
 这一约定适用于生成方法；直接使用驱动的 `db.exec`、`db.query` 仍遵循驱动和连接池自己的行为。真实服务器测试会先收到提交成功的回包，再将其丢弃并断开客户端，验证四种写入返回方式都只执行一次，见 [回包丢失测试](../spec/mysql/replay_spec.cr)。
 
+## 冲突写入结果
+
+冲突写入的 `:execresult` 保留服务器返回值：`ON DUPLICATE KEY UPDATE` 新增、实际更新、值未变化时的影响行数分别为 1、2、0；`INSERT IGNORE` 忽略重复主键时为 0。最后插入编号也按该语句的实际回包返回，不能把忽略或未变化分支的编号当成已存在记录的编号。验证见 [冲突写入测试](../spec/mysql/conflict_writes_spec.cr)，语义依据 [MySQL 冲突写入说明](https://dev.mysql.com/doc/refman/8.4/en/insert-on-duplicate.html)。
+
 ## 死锁、锁等待超时与事务恢复
 
 服务器死锁错误 1213 会回滚整个事务。锁等待超时错误 1205 默认只回滚失败语句；服务器开启 `innodb_rollback_on_timeout` 时则回滚整个事务。生成代码在每条物理连接首次开始事务前读取这一启动配置，后续事务复用该值，不在错误清理期间额外查询服务器。
