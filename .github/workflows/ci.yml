@@ -13,6 +13,9 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        mysql: ["8.4", "9.3"]
     services:
       postgres:
         image: postgres:16
@@ -45,11 +48,20 @@ jobs:
           shards install --frozen
       - name: Unit and command tests
         run: make test
+      - name: Create disposable MySQL certificates
+        run: |
+          certificate_dir=$(mktemp -d)
+          sh spec/support/mysql_tls.sh "$certificate_dir"
+          echo "MYSQL_TLS_DIR=$certificate_dir" >> "$GITHUB_ENV"
       - name: Start dedicated MySQL database
         run: |
+          native_option=
+          if [ "${{ matrix.mysql }}" = "8.4" ]; then native_option=--mysql-native-password=ON; fi
           docker run -d --name crsql-mysql -p 3306:3306 \
             -e MYSQL_ALLOW_EMPTY_PASSWORD=yes -e MYSQL_ROOT_HOST=% -e MYSQL_DATABASE=crsql_test \
-            mysql:8.4 --mysql-native-password=ON
+            -v "$MYSQL_TLS_DIR:/crsql-tls:ro" \
+            mysql:${{ matrix.mysql }} $native_option \
+            --ssl-ca=/crsql-tls/ca.pem --ssl-cert=/crsql-tls/server.pem --ssl-key=/crsql-tls/server.key
           ready=false
           for attempt in $(seq 1 60); do
             if mysql --protocol=tcp -h127.0.0.1 -uroot -e 'SELECT 1' >/dev/null 2>&1; then
@@ -62,7 +74,9 @@ jobs:
             docker logs crsql-mysql
             exit 1
           fi
-          mysql --protocol=tcp -h127.0.0.1 -uroot -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY ''; ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '';"
+          if [ "${{ matrix.mysql }}" = "8.4" ]; then
+            mysql --protocol=tcp -h127.0.0.1 -uroot -e "ALTER USER 'root'@'%' IDENTIFIED WITH mysql_native_password BY ''; ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '';"
+          fi
       - name: Prepare dedicated test database
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f examples/postgresql/schema.sql
