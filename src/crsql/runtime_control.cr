@@ -43,6 +43,23 @@ module CrSQL::RuntimeControl
 
   CRYSTAL
 
+  SQLITE_TRANSACTION = <<-'CRYSTAL'
+      private def __crsql_transaction(mode : Symbol, &)
+        unless {:deferred, :immediate, :exclusive}.includes?(mode)
+          raise ArgumentError.new("SQLite transaction mode must be deferred, immediate or exclusive")
+        end
+        raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
+        __crsql_with_connection do |connection|
+          connection.as(SQLite3::Connection).__crsql_with_transaction_mode(mode) do
+            connection.transaction do |transaction|
+              yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
+            end
+          end
+        end
+      end
+
+  CRYSTAL
+
   SQLITE_EXECUTE = <<-'CRYSTAL'
       private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
         source = @db
