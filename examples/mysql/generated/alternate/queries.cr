@@ -28,7 +28,7 @@ class MySql::Connection
 
   def __crsql_new_control_connection : MySql::Connection
     mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
-    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size)
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true, crsql_statement_cache_size: __crsql_statement_cache_size, crsql_max_packet_size: __crsql_max_packet_size)
   end
 
   # Close the raw transport first: graceful protocol/TLS shutdown may itself
@@ -69,13 +69,17 @@ class MySql::Connection
 
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
-  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128)
+  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false, crsql_statement_cache_size : Int32 = 128, crsql_max_packet_size : Int32 = 64 * 1024 * 1024)
     super(options)
     @__crsql_control_timeout = crsql_control_timeout
     unless 0 <= crsql_statement_cache_size <= 65535
       raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
     end
     @__crsql_statement_cache_size = crsql_statement_cache_size
+    unless 1024 <= crsql_max_packet_size <= 1_073_741_824
+      raise ArgumentError.new("crsql_max_packet_size must be between 1024 and 1073741824 bytes")
+    end
+    @__crsql_max_packet_size = crsql_max_packet_size
     @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
@@ -181,7 +185,7 @@ class MySql::Connection
 
   private def __crsql_auth_header(packet, flags, charset)
     packet.write_bytes(flags, IO::ByteFormat::LittleEndian)
-    packet.write_bytes(0x0100_0000_u32, IO::ByteFormat::LittleEndian)
+    packet.write_bytes(__crsql_max_packet_size.to_u32, IO::ByteFormat::LittleEndian)
     packet.write_byte(charset)
     23.times { packet.write_byte(0_u8) }
   end
@@ -243,11 +247,11 @@ class MySql::Connection
 end
 
 class MySql::Driver::ConnectionBuilder
-  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128)
+  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds, @__crsql_statement_cache_size : Int32 = 128, @__crsql_max_packet_size : Int32 = 64 * 1024 * 1024)
   end
 
   def build : DB::Connection
-    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size)
+    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout, crsql_statement_cache_size: @__crsql_statement_cache_size, crsql_max_packet_size: @__crsql_max_packet_size)
   end
 end
 
@@ -262,7 +266,11 @@ class MySql::Driver
     unless size && 0 <= size <= 65535
       raise ArgumentError.new("crsql_statement_cache_size must be between 0 and 65535")
     end
-    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size)
+    packet_size = params.fetch("crsql_max_packet_size", "67108864").to_i?
+    unless packet_size && 1024 <= packet_size <= 1_073_741_824
+      raise ArgumentError.new("crsql_max_packet_size must be between 1024 and 1073741824 bytes")
+    end
+    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds, size, packet_size)
   end
 end
 
@@ -632,6 +640,169 @@ class MySql::Statement
     end
     connection.__crsql_forget_statement(self)
     super
+  end
+end
+
+class MySql::Connection
+  {% unless @type.has_constant?("CRSQL_PACKET_PAYLOAD") %}
+    CRSQL_PACKET_PAYLOAD = 0x00ff_ffff
+  {% end %}
+
+  getter __crsql_max_packet_size : Int32 = 64 * 1024 * 1024
+  property __crsql_packet_sequence : UInt8 = 0_u8
+
+  def write_packet(seq = 0, &)
+    raise DB::Error.new("MySQL connection is closed") if closed?
+    # Complete encoding and validation before sending even the first header.
+    # A rejected local value must leave the connection usable.
+    content = IO::Memory.new
+    yield WritePacket.new(content, self)
+    payload = content.to_slice
+    if payload.size > __crsql_max_packet_size
+      raise ArgumentError.new("MySQL message exceeds crsql_max_packet_size (#{__crsql_max_packet_size} bytes)")
+    end
+    sequence = seq.to_u8!
+    offset = 0
+    begin
+      loop do
+        length = Math.min(payload.size - offset, CRSQL_PACKET_PAYLOAD)
+        header = StaticArray[
+          (length & 0xff).to_u8,
+          ((length >> 8) & 0xff).to_u8,
+          ((length >> 16) & 0xff).to_u8,
+          sequence,
+        ]
+        @socket.write(header.to_slice)
+        @socket.write(payload[offset, length])
+        sequence &+= 1_u8
+        offset += length
+        # An exact multiple requires a final empty packet.
+        break if length < CRSQL_PACKET_PAYLOAD
+      end
+      @socket.flush
+      @__crsql_packet_sequence = sequence
+    rescue error : IO::Error
+      raise error if __crsql_disposing?
+      __crsql_abort
+      raise error unless error.is_a?(IO::EOFError)
+      raise DB::ConnectionLost.new(self, cause: error)
+    end
+  end
+end
+
+class MySql::ResultSet
+  def do_close
+    unless @conn.closed?
+      while move_next
+      end
+      @row_packet.try(&.discard)
+    end
+  ensure
+    super
+  end
+end
+
+class MySql::TextResultSet
+  def do_close
+    unless @conn.closed?
+      while move_next
+      end
+      @row_packet.try(&.discard)
+    end
+  ensure
+    super
+  end
+
+  def move_next : Bool
+    return false if @eof_reached
+    @row_packet.try(&.discard)
+    @row_packet = row_packet = @conn.build_read_packet
+    @first_byte = row_packet.read_byte!
+    # 0xfe is also the length prefix for a large text-protocol value.
+    if @first_byte == 0xfe && row_packet.__crsql_remaining < 8
+      @eof_reached = true
+      return false
+    end
+    @column_index = 0
+    @first_row_packet = true
+    true
+  end
+end
+
+class MySql::ReadPacket
+  @__crsql_continues : Bool = false
+  @__crsql_total : Int64 = 0_i64
+  @__crsql_failed : Bool = false
+
+  def initialize(@io : IO, @connection : Connection)
+    __crsql_read_header
+  end
+
+  private def __crsql_fail(error : Exception) : NoReturn
+    @__crsql_failed = true
+    @remaining = 0
+    @__crsql_continues = false
+    @connection.__crsql_abort
+    raise error unless error.is_a?(IO::EOFError)
+    raise DB::ConnectionLost.new(@connection, cause: error)
+  end
+
+  private def __crsql_read_header : Nil
+    header = uninitialized UInt8[4]
+    @io.read_fully(header.to_slice)
+    @seq = header[3]
+    unless @seq == @connection.__crsql_packet_sequence
+      __crsql_fail(DB::Error.new("MySQL packet sequence mismatch: expected #{@connection.__crsql_packet_sequence}, got #{@seq}"))
+    end
+    @connection.__crsql_packet_sequence = @seq &+ 1_u8
+    @length = @remaining = header[0].to_i + (header[1].to_i << 8) + (header[2].to_i << 16)
+    @__crsql_total += @length
+    if @__crsql_total > @connection.__crsql_max_packet_size
+      __crsql_fail(DB::Error.new("MySQL message exceeds crsql_max_packet_size (#{@connection.__crsql_max_packet_size} bytes)"))
+    end
+    @__crsql_continues = @length == Connection::CRSQL_PACKET_PAYLOAD
+  rescue error : IO::Error
+    __crsql_fail(error)
+  end
+
+  def read(slice : Bytes)
+    return 0 if slice.empty? || @__crsql_failed
+    while @remaining == 0 && @__crsql_continues
+      __crsql_read_header
+    end
+    return 0 if @remaining == 0
+    length = Math.min(slice.size, @remaining)
+    @io.read_fully(slice[0, length])
+    @remaining -= length
+    length
+  rescue error : IO::Error
+    __crsql_fail(error)
+  end
+
+  def read_string(length)
+    String.new(__crsql_read_bytes(length))
+  end
+
+  def read_blob
+    __crsql_read_bytes(read_lenenc_int)
+  end
+
+  private def __crsql_read_bytes(length) : Bytes
+    if length > @connection.__crsql_max_packet_size
+      __crsql_fail(DB::Error.new("MySQL value exceeds crsql_max_packet_size"))
+    end
+    bytes = Bytes.new(length.to_i32)
+    read_fully(bytes)
+    bytes
+  rescue error : IO::Error
+    __crsql_fail(error)
+  end
+
+  def discard
+    return if @__crsql_failed
+    buffer = uninitialized UInt8[4096]
+    while read(buffer.to_slice) > 0
+    end
   end
 end
 
@@ -1193,6 +1364,30 @@ module Example::AlternateMySQLStore
     getter optional_amount : String?
 
     def initialize(@amount : BigDecimal, @optional_amount : String?)
+    end
+  end
+
+  struct InsertLargeValueParams
+    getter id : Int64
+    # 二进制内容
+    getter payload : Bytes
+
+    def initialize(@id : Int64, @payload : Bytes)
+    end
+  end
+
+  struct GetLargeValueRow
+    # 二进制内容
+    getter payload : Bytes
+
+    def initialize(@payload : Bytes)
+    end
+  end
+
+  struct GetLargeValueParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
     end
   end
 
@@ -2139,6 +2334,57 @@ module Example::AlternateMySQLStore
       __crsql_observe("CreatePreciseValue") do
         __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
           __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(CREATE_PRECISE_VALUE_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(optional_amount)).last_insert_id
+        end
+      end
+    end
+
+    INSERT_LARGE_VALUE_SQL = "INSERT INTO large_values (id, payload) VALUES (?, ?)"
+
+    # Source: "query.sql"
+    def insert_large_value(params : InsertLargeValueParams) : Nil
+      self.insert_large_value(id: params.id, payload: params.payload)
+    end
+
+    # Source: "query.sql"
+    def insert_large_value(*, id : Int64, payload : Bytes) : Nil
+      __crsql_observe("InsertLargeValue") do
+        __crsql_execute(read_only: false) do |__crsql_executor|
+          __crsql_executor.exec(INSERT_LARGE_VALUE_SQL, id, payload)
+          nil
+        end
+      end
+    end
+
+    GET_LARGE_VALUE_SQL = "SELECT payload FROM large_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_large_value(params : GetLargeValueParams) : GetLargeValueRow
+      self.get_large_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_large_value?(params : GetLargeValueParams) : GetLargeValueRow?
+      self.get_large_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_large_value(*, id : Int64) : GetLargeValueRow
+      __crsql_observe("GetLargeValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(GET_LARGE_VALUE_SQL, id) do |__sqlc_rs|
+            GetLargeValueRow.new(__crsql_mysql_bytes(__sqlc_rs.read).not_nil!)
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_large_value?(*, id : Int64) : GetLargeValueRow?
+      __crsql_observe("GetLargeValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(GET_LARGE_VALUE_SQL, id) do |__sqlc_rs|
+            GetLargeValueRow.new(__crsql_mysql_bytes(__sqlc_rs.read).not_nil!)
+          end
         end
       end
     end

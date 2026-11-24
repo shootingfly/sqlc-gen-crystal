@@ -58,3 +58,8 @@ CREATE TABLE precise_values (
   amount decimal(65, 30) NOT NULL COMMENT '精确数值',
   optional_amount decimal(65, 30) COMMENT '可空精确数值'
 ) COMMENT = '精确数值表';
+
+CREATE TABLE large_values (
+  id bigint NOT NULL PRIMARY KEY,
+  payload longblob NOT NULL COMMENT '二进制内容'
+) COMMENT = '大数据表';

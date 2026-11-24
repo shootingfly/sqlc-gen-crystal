@@ -89,6 +89,12 @@ SELECT moment, wall_clock FROM temporal_values WHERE id = ?;
 INSERT INTO precise_values (amount, optional_amount)
 VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
 
+-- name: InsertLargeValue :exec
+INSERT INTO large_values (id, payload) VALUES (sqlc.arg(id), sqlc.arg(payload));
+
+-- name: GetLargeValue :one
+SELECT payload FROM large_values WHERE id = sqlc.arg(id);
+
 -- name: InsertPreciseValue :execresult
 INSERT INTO precise_values (amount, optional_amount)
 VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));

@@ -177,6 +177,16 @@ mysql_unsigned_insert_ids:
 
 结果适配支持完整八字节无符号范围，数据库自增序列耗尽仍保留服务器错误，适配不会扩大服务器本身能够自动生成的范围。默认有符号路径遇到超范围编号会报溢出错误，错误发生在数据库已经执行语句之后；需要无符号编号的查询应在执行前启用此配置。
 
+## 大字段与报文限制
+
+生成代码携带 MySQL 经典协议的报文适配，发送和读取都支持超过 16,777,215 字节的逻辑报文，自动处理连续分包、整数倍大小所需的结束空包和序号回绕。生成的二进制参数、二进制结果集和普通文本结果集都使用这一适配；长文本、二进制大字段与文档仍受列类型和应用内存限制。
+
+每条物理连接的逻辑报文上限默认是 67,108,864 字节，可通过连接地址 `crsql_max_packet_size=134217728` 调整。允许范围为 1024 到 1,073,741,824 字节，握手会声明相同上限，取消控制连接也保留该设置。上限针对完整命令或单行结果，包含参数、长度前缀和协议字段，因此字段内容应小于上限。该设置不会改变服务器的 `max_allowed_packet`，需要处理更大数据时也要相应配置服务器。
+
+发送内容先完成本地编码，再检查总大小。超过本地上限时，在发送该命令的任何字节之前抛出 `ArgumentError`，原连接仍可使用；预处理元数据可能已经建立，但写入不会执行。接收超限、报文序号不符或传输中断时会关闭并丢弃连接，已有查询错误在结果集清理时保留。调用方事务不能继续使用；连接池可供后续操作重新连接。已经开始发送的写入仍可能产生结果不确定，生成方法不会自动重放。
+
+协议规则见 [MySQL 分包与序号](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_basic_packets.html)，服务器限制见 [MySQL 大报文限制](https://dev.mysql.com/doc/refman/8.4/en/packet-too-large.html)。验证覆盖分包边界前后、整数倍空包、连续读取、提前关闭、损坏报文、收发上限及真实服务器大字段往返，见 [报文测试](../spec/mysql/packets_spec.cr) 和 [大字段测试](../spec/mysql/large_values_spec.cr)。
+
 ## 验证
 
 使用专用测试库，先载入示例结构，再执行：
@@ -189,6 +199,6 @@ make check
 
 已在 MySQL 8.4.5、9.3.0 和 crystal-mysql 0.18.0 上通过实库验证。完整认证测试需要额外设置 `MYSQL_TLS_DIR` 指向通过 `sh spec/support/mysql_tls.sh /tmp/crsql-test-tls` 创建的临时证书目录；服务器须使用其中的服务器证书。若测试认证的服务器不同于基本查询测试服务器，可设置 `MYSQL_AUTH_ADMIN_URL`。认证测试会创建并清理临时账号，因此管理连接须有创建账号和授权权限。
 
-测试会删除测试库中 `authors`、`type_values`、`exact_values` 、`native_values` 、`temporal_values` 和 `precise_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
+测试会删除测试库中 `authors`、`type_values`、`exact_values` 、`native_values` 、`temporal_values`、`precise_values` 和 `large_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 
 动态列表约定依据 [sqlc 官方宏文档](https://docs.sqlc.dev/en/latest/reference/macros.html)，执行注解见 [sqlc 官方查询注解](https://docs.sqlc.dev/en/latest/reference/query-annotations.html)。
