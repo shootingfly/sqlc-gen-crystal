@@ -59,6 +59,29 @@ describe "crsql commands" do
     end
   end
 
+  it "initializes and generates a runnable MySQL project" do
+    with_project do |directory|
+      result = crsql(["init", "--engine", "mysql", "--module", "Demo::MySQL"], directory)
+      result[0].should eq(0), result[2]
+      config = YAML.parse(File.read(File.join(directory, "sqlc.yaml")))
+      config["sql"][0]["engine"].as_s.should eq("mysql")
+      File.read(File.join(directory, "db/schema.sql")).should contain("AUTO_INCREMENT")
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.read(File.join(directory, "src/db/queries.cr"))
+      generated.should contain(%(require "mysql"))
+      generated.should contain(".last_insert_id")
+      generated.should_not contain("pg_catalog")
+    end
+  end
+
+  it "rejects an unknown initialization engine without writing files" do
+    with_project do |directory|
+      crsql(["init", "--engine", "sqlite"], directory)[0].should eq(1)
+      Dir.children(directory).should be_empty
+    end
+  end
+
   it "preserves existing source files and never inserts unrelated sample queries" do
     with_project do |directory|
       Dir.mkdir(File.join(directory, "db"))
@@ -136,6 +159,42 @@ describe "crsql commands" do
       result[0].should eq(0), result[2]
       File.exists?(File.join(child, "src/db/queries.cr")).should be_true
       File.exists?(File.join(directory, "src/db/queries.cr")).should be_false
+    end
+  end
+
+  it "passes database comments from real sqlc metadata into compilable and repeatable Crystal records" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      File.write(File.join(directory, "db/schema.sql"), <<-'SQL')
+        CREATE TYPE status AS ENUM ('draft');
+        COMMENT ON TYPE status IS '作者状态';
+        CREATE TABLE authors (id bigint PRIMARY KEY, name text NOT NULL, state status NOT NULL);
+        COMMENT ON TABLE authors IS '作者表';
+        COMMENT ON COLUMN authors.name IS E'作者名称\r\n\n  #{not_crystal_code}\r{{ raise "not_crystal_code" }}';
+        COMMENT ON COLUMN authors.state IS '作者状态';
+        SQL
+      File.write(File.join(directory, "db/queries.sql"), <<-'SQL')
+        -- name: GetAuthor :one
+        -- 获取作者。
+        SELECT id, name, state FROM authors WHERE name = sqlc.arg(lookup);
+        SQL
+      path = File.join(directory, "sqlc.yaml")
+      File.write(path, File.read(path) + "          emit_params_struct: true\n")
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.join(directory, "src/db/queries.cr")
+      source = File.read(generated)
+      source.should contain("# 作者表\n  struct GetAuthorRow")
+      source.should contain("# 作者状态\n  enum Status")
+      source.should contain("# 作者名称\n    #\n    #   \#{not_crystal_code}\n    # {{ raise \"not_crystal_code\" }}\n    getter name : String")
+      source.should contain("getter lookup : String")
+      source.should contain("获取作者。")
+      errors = IO::Memory.new
+      status = Process.run("crystal", ["build", "--no-codegen", generated], chdir: File.expand_path("../..", __DIR__), error: errors)
+      status.success?.should be_true, errors.to_s
+      crsql(["check"], directory)[0].should eq(0)
+      crsql(["generate"], directory)[0].should eq(0)
+      File.read(generated).should eq(source)
     end
   end
 

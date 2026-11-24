@@ -20,6 +20,20 @@ module CrSQL
       "smallserial" => "Int16", "serial2" => "Int16",
     }
 
+    MYSQL_TYPES = {
+      "tinyint" => "Int8", "smallint" => "Int16", "mediumint" => "Int32",
+      "int" => "Int32", "integer" => "Int32", "bigint" => "Int64",
+      "float" => "Float32", "double" => "Float64", "real" => "Float64",
+      "decimal" => "Float64", "numeric" => "Float64",
+      "bool" => "Bool", "boolean" => "Bool",
+      "char" => "String", "varchar" => "String", "text" => "String",
+      "tinytext" => "String", "mediumtext" => "String", "longtext" => "String",
+      "binary" => "Bytes", "varbinary" => "Bytes", "blob" => "Bytes",
+      "tinyblob" => "Bytes", "mediumblob" => "Bytes", "longblob" => "Bytes",
+      "date" => "Time", "datetime" => "Time", "timestamp" => "Time", "time" => "Time::Span",
+      "enum" => "String", "set" => "String",
+    }
+
     ALIASES = {
       "smallint" => "int2", "integer" => "int4", "int" => "int4", "bigint" => "int8",
       "serial" => "int4", "serial4" => "int4", "serial8" => "int8", "bigserial" => "int8",
@@ -38,8 +52,11 @@ module CrSQL
     getter uses_array_bind = false
     @default_schema : String
     @overrides : Array(Protocol::TypeOverride)
+    @mysql_enum_types : Set(String)
 
-    def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil)
+    def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql")
+      @mysql_enum_types = Set(String).new
+      catalog.try(&.schemas.each { |schema| schema.enums.each { |definition| @mysql_enum_types << definition.name } })
       @default_schema = catalog.try(&.default_schema) || "public"
       @enums = Enums.new(catalog, Naming.new(options.rename))
       @overrides = options.overrides
@@ -62,7 +79,10 @@ module CrSQL
 
     def raw_read(column : Protocol::Column, result_set : String, table : Protocol::Identifier? = nil, *, optional = !column.not_null) : String
       type = raw_type(column, table)
-      if column.is_array && type == "Bytes"
+      if @engine == "mysql" && type == "Bytes"
+        read = "__crsql_mysql_bytes(#{result_set}.read)"
+        optional ? read : "#{read}.not_nil!"
+      elsif column.is_array && type == "Bytes"
         @uses_arrays = true
         read = "#{result_set}.as(PG::ResultSet).__crsql_read_array"
         optional ? read : "#{read}.not_nil!"
@@ -128,7 +148,7 @@ module CrSQL
         end
         return Resolution.new(rule.crystal_type, read_type, rule.converter)
       end
-      if definition = @enums.find(canonical_type(column.type))
+      if definition = (@engine == "mysql" ? nil : @enums.find(canonical_type(column.type)))
         @enums.use(definition)
         return Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
           column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
@@ -148,6 +168,11 @@ module CrSQL
 
     private def wire_type(column)
       identity = canonical_type(column.type)
+      if @engine == "mysql"
+        return "String" if @mysql_enum_types.includes?(column.type.name)
+        name = column.type.name.downcase
+        return MYSQL_TYPES[name]? || raise Error.new("Unsupported MySQL database type #{name.inspect}; add an explicit cast or configure db_read_type and a converter")
+      end
       if @enums.find(identity)
         return column.is_array ? "Bytes" : "String"
       end
@@ -167,6 +192,10 @@ module CrSQL
     end
 
     private def validate_column(column)
+      if @engine == "mysql"
+        raise Error.new("MySQL arrays are not supported") if column.is_array
+        raise Error.new("Unsigned MySQL integers are not supported by crystal-mysql; add an explicit signed cast") if column.is_unsigned
+      end
       raise Error.new("sqlc.embed is only supported in query result columns") if column.embed_table
       raise Error.new("PostgreSQL arrays support at most six dimensions") if column.array_dims > 6
     end
@@ -192,6 +221,7 @@ module CrSQL
     end
 
     private def canonical_type(value : String) : String
+      return value.downcase if @engine == "mysql"
       parts = value.split('.')
       name = parts.last
       schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) || ALIASES.has_key?(name) ? "pg_catalog" : @default_schema)

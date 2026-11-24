@@ -34,9 +34,11 @@ module CrSQL
         @output << CrSQL.generate(@input.gets_to_end)
       when "init"
         module_name = "App::Store"
+        engine = "postgresql"
         help = false
         parser = OptionParser.new do |options|
-          options.banner = "Usage: crsql init [--module App::Store]"
+          options.banner = "Usage: crsql init [--module App::Store] [--engine postgresql|mysql]"
+          options.on("--engine NAME", "Database engine: postgresql or mysql") { |value| engine = value }
           options.on("--module NAME", "Namespace for generated queries") { |value| module_name = value }
           options.on("-h", "--help", "Show help") { help = true }
           options.unknown_args { |before, after| reject_arguments(before + after) }
@@ -45,7 +47,7 @@ module CrSQL
         if help
           @output.puts parser
         else
-          Project.new(@directory, @output, @error, @executable).init(module_name)
+          Project.new(@directory, @output, @error, @executable).init(module_name, engine)
         end
       when "generate", "check"
         command = args.first

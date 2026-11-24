@@ -51,6 +51,7 @@ module Example::TypedStore
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+  # 审核状态
   enum AuditAuthorStatus
     Disabled
     Enabled
@@ -74,6 +75,7 @@ module Example::TypedStore
     end
   end
 
+  # 作者状态
   enum AuthorStatus
     Draft
     InProgress
@@ -127,19 +129,32 @@ module Example::TypedStore
     end
   end
 
+  # 类型样本表
   struct TypedRecordsRow
     getter id : ::Example::RecordId
+    # 外部编号
     getter external_id : ::Example::ExternalId
+    # 父级编号
     getter parent_id : ::Example::Identifier?
+    # 记录状态
     getter status : AuthorStatus
+    # 备用状态
     getter optional_status : AuthorStatus?
+    # 状态列表
     getter statuses : Array(AuthorStatus?)?
+    # 审核状态
     getter audit_status : AuditAuthorStatus
+    # 原始状态
     getter raw_status : String
+    # 金额
     getter amount : ::Example::DecimalValue
+    # 备用金额
     getter optional_amount : ::Example::DecimalValue?
+    # 文档内容
     getter payload : ::Example::Document?
+    # 数字列表
     getter numbers : ::Example::NumberList?
+    # 邮箱地址
     getter email : ::Example::Email?
 
     def initialize(@id : ::Example::RecordId, @external_id : ::Example::ExternalId, @parent_id : ::Example::Identifier?, @status : AuthorStatus, @optional_status : AuthorStatus?, @statuses : Array(AuthorStatus?)?, @audit_status : AuditAuthorStatus, @raw_status : String, @amount : ::Example::DecimalValue, @optional_amount : ::Example::DecimalValue?, @payload : ::Example::Document?, @numbers : ::Example::NumberList?, @email : ::Example::Email?)
@@ -147,17 +162,29 @@ module Example::TypedStore
   end
 
   struct CreateTypedRecordParams
+    # 外部编号
     getter external_id : ::Example::ExternalId
+    # 父级编号
     getter parent_id : ::Example::Identifier?
+    # 记录状态
     getter status : AuthorStatus
+    # 备用状态
     getter optional_status : AuthorStatus?
+    # 状态列表
     getter statuses : Array(AuthorStatus?)?
+    # 审核状态
     getter audit_status : AuditAuthorStatus
+    # 原始状态
     getter raw_status : String
+    # 金额
     getter amount : ::Example::DecimalValue
+    # 备用金额
     getter optional_amount : ::Example::DecimalValue?
+    # 文档内容
     getter payload : ::Example::Document?
+    # 数字列表
     getter numbers : ::Example::NumberList?
+    # 邮箱地址
     getter email : ::Example::Email?
 
     def initialize(@external_id : ::Example::ExternalId, @parent_id : ::Example::Identifier?, @status : AuthorStatus, @optional_status : AuthorStatus?, @statuses : Array(AuthorStatus?)?, @audit_status : AuditAuthorStatus, @raw_status : String, @amount : ::Example::DecimalValue, @optional_amount : ::Example::DecimalValue?, @payload : ::Example::Document?, @numbers : ::Example::NumberList?, @email : ::Example::Email?)
@@ -172,6 +199,7 @@ module Example::TypedStore
   end
 
   struct LookupTypedRecordRow
+    # 外部编号
     getter aliased_id : ::Example::ExternalId
 
     def initialize(@aliased_id : ::Example::ExternalId)
@@ -179,6 +207,7 @@ module Example::TypedStore
   end
 
   struct LookupTypedRecordParams
+    # 外部编号
     getter lookup : ::Example::ExternalId
 
     def initialize(@lookup : ::Example::ExternalId)
@@ -186,7 +215,9 @@ module Example::TypedStore
   end
 
   struct SetStatusParams
+    # 记录状态
     getter status : AuthorStatus
+    # 备用状态
     getter optional_status : AuthorStatus?
     getter id : ::Example::RecordId
 
@@ -194,10 +225,14 @@ module Example::TypedStore
     end
   end
 
+  # 作者表
   struct AuthorsRow
     getter id : ::Example::Identifier
+    # 作者名称
     getter name : String
+    # 作者简介
     getter bio : String?
+    # 启用状态
     getter active : Bool
 
     def initialize(@id : ::Example::Identifier, @name : String, @bio : String?, @active : Bool)
@@ -205,7 +240,9 @@ module Example::TypedStore
   end
 
   struct ListNestedTypedRecordsRow
+    # 作者表
     getter authors : AuthorsRow?
+    # 类型样本表
     getter typed_records : TypedRecordsRow?
     getter total : ::Example::Identifier
 
@@ -214,7 +251,9 @@ module Example::TypedStore
   end
 
   struct FindTypedByListParams
+    # 外部编号
     getter ids : Array(::Example::ExternalId)
+    # 记录状态
     getter statuses : Array(AuthorStatus)
 
     def initialize(@ids : Array(::Example::ExternalId), @statuses : Array(AuthorStatus))
@@ -222,17 +261,29 @@ module Example::TypedStore
   end
 
   struct CopyTypedRecordsParams
+    # 外部编号
     getter external_id : ::Example::ExternalId
+    # 父级编号
     getter parent_id : ::Example::Identifier?
+    # 记录状态
     getter status : AuthorStatus
+    # 备用状态
     getter optional_status : AuthorStatus?
+    # 状态列表
     getter statuses : Array(AuthorStatus?)?
+    # 审核状态
     getter audit_status : AuditAuthorStatus
+    # 原始状态
     getter raw_status : String
+    # 金额
     getter amount : ::Example::DecimalValue
+    # 备用金额
     getter optional_amount : ::Example::DecimalValue?
+    # 文档内容
     getter payload : ::Example::Document?
+    # 数字列表
     getter numbers : ::Example::NumberList?
+    # 邮箱地址
     getter email : ::Example::Email?
 
     def initialize(@external_id : ::Example::ExternalId, @parent_id : ::Example::Identifier?, @status : AuthorStatus, @optional_status : AuthorStatus?, @statuses : Array(AuthorStatus?)?, @audit_status : AuditAuthorStatus, @raw_status : String, @amount : ::Example::DecimalValue, @optional_amount : ::Example::DecimalValue?, @payload : ::Example::Document?, @numbers : ::Example::NumberList?, @email : ::Example::Email?)

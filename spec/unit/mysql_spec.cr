@@ -1,0 +1,57 @@
+require "../spec_helper"
+
+describe "MySQL generation" do
+  it "uses the MySQL driver without PostgreSQL runtime calls" do
+    source = generated_source(request_with("[]", engine: "mysql"))
+    source.should contain(%(require "mysql"))
+    source.should_not contain(%(require "pg"))
+    source.should_not contain("pg_catalog")
+    source.should_not contain("PostgreSQL")
+    source.should contain("statement_timeout is not supported with MySQL")
+    source.should contain("yield @db")
+  end
+
+  it "maps binary protocol types and preserves nullable values" do
+    mapper = CrSQL::TypeMapper.new(engine: "mysql")
+    {"tinyint" => "Int8", "smallint" => "Int16", "mediumint" => "Int32", "int" => "Int32",
+     "bigint" => "Int64", "float" => "Float32", "double" => "Float64", "decimal" => "Float64",
+     "char" => "String", "varbinary" => "Bytes", "datetime" => "Time", "time" => "Time::Span"}.each do |db_type, type|
+      column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{db_type.to_json}}}))
+      mapper.map(column).should eq("#{type}?")
+      mapper.raw_type(column).should eq(type)
+    end
+  end
+
+  it "rejects types the MySQL driver cannot faithfully decode" do
+    mapper = CrSQL::TypeMapper.new(engine: "mysql")
+    %w(json bit year geometry).each do |type|
+      column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{type.to_json}}}))
+      expect_raises(CrSQL::Error, /Unsupported MySQL/) { mapper.map(column) }
+    end
+    column = CrSQL::Protocol::Column.from_json(%({"type":{"name":"bigint"},"unsigned":true}))
+    expect_raises(CrSQL::Error, /Unsigned MySQL/) { mapper.map(column) }
+  end
+
+  it "keeps MySQL catalog enums as strings, including set combinations" do
+    catalog = CrSQL::Protocol::Catalog.from_json(%({"schemas":[{"name":"public","enums":[{"name":"records_tags","vals":["a","b"]}]}]}))
+    mapper = CrSQL::TypeMapper.new(catalog: catalog, engine: "mysql")
+    column = CrSQL::Protocol::Column.from_json(%({"type":{"schema":"public","name":"records_tags"},"not_null":true}))
+    mapper.map(column).should eq("String")
+    mapper.bind(column, "tags").should eq("tags")
+    mapper.enums.used.should be_empty
+  end
+
+  it "tokenizes question marks only outside MySQL quotes and comments" do
+    sql = <<-'SQL'
+      SELECT `?`, '?', 'escaped\'? ', "?", ? # ?
+      WHERE x IN (/*SLICE:ids*/?) -- ?
+      SQL
+    CrSQL::SQL.tokens(sql, mysql: true).count { |token| token.text == "?" }.should eq(2)
+  end
+
+  it "rejects PostgreSQL COPY for MySQL" do
+    expect_raises(CrSQL::Error, /only supported with PostgreSQL/) do
+      generated_source(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"INSERT INTO x VALUES (?)"}]), engine: "mysql"))
+    end
+  end
+end

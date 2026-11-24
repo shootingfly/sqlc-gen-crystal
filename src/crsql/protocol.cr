@@ -15,18 +15,22 @@ module CrSQL::Protocol
     getter name : String = ""
     getter type : Identifier
     getter not_null : Bool = false
+    @[JSON::Field(key: "unsigned")]
+    getter is_unsigned : Bool = false
     getter is_array : Bool = false
     getter array_dims : Int32 = 0
     getter is_sqlc_slice : Bool = false
     getter embed_table : Identifier?
     getter table : Identifier?
     getter original_name : String = ""
+    getter comment : String = ""
   end
 
   struct Table
     include JSON::Serializable
     getter rel : Identifier
     getter columns : Array(Column) = [] of Column
+    getter comment : String = ""
   end
 
   struct Schema
@@ -41,6 +45,7 @@ module CrSQL::Protocol
 
     getter name : String
     getter vals : Array(String) = [] of String
+    getter comment : String = ""
   end
 
   struct Catalog

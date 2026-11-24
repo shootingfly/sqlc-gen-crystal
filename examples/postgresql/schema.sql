@@ -37,8 +37,10 @@ COMMENT ON TABLE document_values IS '文档样本表';
 COMMENT ON COLUMN document_values.payload IS '文档内容';
 
 CREATE TYPE author_status AS ENUM ('draft', 'in-progress', 'in progress', 'NULL', '中文', '', 'nil', 'string', 'argument_error', 'is_a');
+COMMENT ON TYPE author_status IS '作者状态';
 CREATE SCHEMA audit;
 CREATE TYPE audit.author_status AS ENUM ('disabled', 'enabled');
+COMMENT ON TYPE audit.author_status IS '审核状态';
 CREATE DOMAIN email_address AS text;
 
 CREATE TABLE typed_records (
