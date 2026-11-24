@@ -172,3 +172,21 @@ sql:
           module: Example::SQLiteModernStore
           emit_table_models: true
           emit_params_struct: true
+  - engine: mysql
+    schema: examples/mysql/spatial/sqlc_schema.sql
+    queries: examples/mysql/spatial/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/mysql/generated/spatial
+        options:
+          module: Example::MySQLSpatialStore
+          emit_params_struct: true
+          overrides:
+            - column: spatial_values.shape
+              crystal_type: MySql::GeometryValue
+              db_read_type: Bytes
+              converter: MySql::GeometryValue
+            - column: spatial_values.optional_shape
+              crystal_type: MySql::GeometryValue
+              db_read_type: Bytes
+              converter: MySql::GeometryValue
