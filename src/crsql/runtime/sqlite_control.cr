@@ -25,6 +25,21 @@ class SQLite3::Exception
   end
 end
 
+# SQLite text can contain zero bytes. The pointer's terminator is not the
+# value's length; preserve every byte before returning it to typed readers.
+class SQLite3::ResultSet
+  def read
+    if LibSQLite3.column_type(self, @column_index) == SQLite3::Type::TEXT
+      text = LibSQLite3.column_text(self, @column_index)
+      length = LibSQLite3.column_bytes(self, @column_index)
+      @column_index += 1
+      String.new(text, length)
+    else
+      previous_def
+    end
+  end
+end
+
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
 
