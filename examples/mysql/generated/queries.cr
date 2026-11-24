@@ -258,31 +258,77 @@ class MySql::Driver
   end
 end
 
+{% unless MySql.has_constant?(:DecimalValue) %}
+  struct MySql::DecimalValue
+    getter text : String
+
+    def initialize(@text : String)
+      unless text.matches?(/\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z/)
+        raise ArgumentError.new("MySQL exact decimals require a plain decimal string")
+      end
+    end
+
+    def self.wrap(value : String) : self
+      new(value)
+    end
+
+    def self.wrap(value : self) : self
+      value
+    end
+
+    def self.wrap(value : Nil) : Nil
+      nil
+    end
+  end
+{% end %}
+
+{% unless MySql.has_constant?(:UnsignedExecResult) %}
+  record MySql::UnsignedExecResult, rows_affected : Int64, last_insert_id : UInt64
+{% end %}
+
 class MySql::ResultSet
   def read
+    mysql_read { |packet, column| __crsql_read_value(packet, column) }
+  end
+
+  def read(type : String.class) : String
+    read(String?).as(String)
+  end
+
+  def read(type : String?.class) : String?
     mysql_read do |packet, column|
-      code = column.column_type_code
-      value = if code == 0xf5_u8 # JSON is transmitted as length-encoded UTF-8 text.
-                packet.read_lenenc_string
-              elsif code == 0x0d_u8 # YEAR uses two bytes regardless of the display year.
-                packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
-              elsif code == 0x10_u8
-                bytes = packet.read_blob
-                raise DB::Error.new("MySQL BIT values must fit in 64 bits") if bytes.size > 8
-                bytes.reduce(0_u64) { |value, byte| (value << 8) | byte.to_u64 }
-              elsif column.flags.bits_set?(32_u16)
-                case code
-                when 0x01_u8          then packet.read_bytes(UInt8, IO::ByteFormat::LittleEndian)
-                when 0x02_u8          then packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
-                when 0x03_u8, 0x09_u8 then packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
-                when 0x08_u8          then packet.read_bytes(UInt64, IO::ByteFormat::LittleEndian)
-                else                       column.column_type.read(packet)
-                end
-              else
-                column.column_type.read(packet)
-              end
-      value.is_a?(Bytes) && column.character_set != 63 ? String.new(value) : value
+      if {0x00_u8, 0xf6_u8}.includes?(column.column_type_code)
+        packet.read_lenenc_string
+      else
+        __crsql_read_value(packet, column).as(String)
+      end
     end
+  end
+
+  private def __crsql_read_value(packet, column)
+    code = column.column_type_code
+    value = if code == 0x00_u8 || code == 0xf6_u8
+              packet.read_lenenc_string.to_f64
+            elsif code == 0xf5_u8 # JSON is transmitted as length-encoded UTF-8 text.
+              packet.read_lenenc_string
+            elsif code == 0x0d_u8 # YEAR uses two bytes regardless of the display year.
+              packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
+            elsif code == 0x10_u8
+              bytes = packet.read_blob
+              raise DB::Error.new("MySQL BIT values must fit in 64 bits") if bytes.size > 8
+              bytes.reduce(0_u64) { |value, byte| (value << 8) | byte.to_u64 }
+            elsif column.flags.bits_set?(32_u16)
+              case code
+              when 0x01_u8          then packet.read_bytes(UInt8, IO::ByteFormat::LittleEndian)
+              when 0x02_u8          then packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
+              when 0x03_u8, 0x09_u8 then packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+              when 0x08_u8          then packet.read_bytes(UInt64, IO::ByteFormat::LittleEndian)
+              else                       column.column_type.read(packet)
+              end
+            else
+              column.column_type.read(packet)
+            end
+    value.is_a?(Bytes) && column.character_set != 63 ? String.new(value) : value
   end
 
   # Aggregates such as COUNT can be reported as signed by the compiler while
@@ -302,6 +348,10 @@ class MySql::ResultSet
 end
 
 abstract struct MySql::Type
+  def self.type_for(type : MySql::DecimalValue.class)
+    NewDecimal
+  end
+
   def self.type_for(type : UInt8.class)
     Tiny
   end
@@ -343,8 +393,47 @@ struct MySql::Type::LongLong
   end
 end
 
+struct MySql::Type::NewDecimal
+  def self.write(packet, value : MySql::DecimalValue)
+    packet.write_lenenc_string(value.text)
+  end
+end
+
+class MySql::Connection
+  def __crsql_exec_unsigned(command : String, *args_, args : Enumerable? = nil) : UnsignedExecResult
+    statement = fetch_or_build_prepared_statement(command).as(MySql::Statement)
+    begin
+      statement.__crsql_exec_unsigned(DB::EnumerableConcat.build(args_, args))
+    ensure
+      statement.close unless prepared_statements_cache?
+    end
+  end
+end
+
 class MySql::Statement
   private def perform_exec_or_query(args : Enumerable)
+    value = __crsql_perform_raw(args)
+    if value.is_a?(Tuple)
+      DB::ExecResult.new(value[0], value[1].to_i64)
+    else
+      value
+    end
+  end
+
+  def __crsql_exec_unsigned(args : Enumerable) : MySql::UnsignedExecResult
+    around_query_or_exec(args) do
+      value = __crsql_perform_raw(args)
+      unless value.is_a?(Tuple)
+        value.close
+        raise DB::Error.new("Expected a MySQL execution result")
+      end
+      MySql::UnsignedExecResult.new(value[0], value[1])
+    end
+  ensure
+    release_connection
+  end
+
+  private def __crsql_perform_raw(args : Enumerable)
     raise ArgumentError.new("MySQL argument count does not match placeholders") unless args.size == @params.size
     connection = conn
     connection.write_packet do |packet|
@@ -374,7 +463,7 @@ class MySql::Statement
       when 255
         connection.handle_err_packet(packet)
       when 0
-        DB::ExecResult.new(packet.read_lenenc_int.to_i64, packet.read_lenenc_int.to_i64)
+        {packet.read_lenenc_int.to_i64, packet.read_lenenc_int}
       else
         MySql::ResultSet.new(self, packet.read_lenenc_int(header))
       end
@@ -404,6 +493,7 @@ struct MySql::Type::Time
 end
 
 require "json"
+require "big"
 
 class MySql::Connection::PacketError
   getter code : Int32?
@@ -610,6 +700,16 @@ module Example::MySQLStore
 
     def self.to_db(value : JSON::Any) : String
       value.to_json
+    end
+  end
+
+  private module MySQLDecimalConverter
+    def self.from_db(value : String) : BigDecimal
+      BigDecimal.new(value)
+    end
+
+    def self.to_db(value : BigDecimal) : String
+      value.format(delimiter: "")
     end
   end
 
@@ -943,6 +1043,89 @@ module Example::MySQLStore
     end
   end
 
+  struct CreatePreciseValueParams
+    # 精确数值
+    getter amount : BigDecimal
+    # 可空精确数值
+    getter optional_amount : BigDecimal?
+
+    def initialize(@amount : BigDecimal, @optional_amount : BigDecimal?)
+    end
+  end
+
+  struct InsertPreciseValueParams
+    # 精确数值
+    getter amount : BigDecimal
+    # 可空精确数值
+    getter optional_amount : BigDecimal?
+
+    def initialize(@amount : BigDecimal, @optional_amount : BigDecimal?)
+    end
+  end
+
+  # 精确数值表
+  struct PreciseValuesRow
+    getter id : UInt64
+    # 精确数值
+    getter amount : BigDecimal
+    # 可空精确数值
+    getter optional_amount : BigDecimal?
+
+    def initialize(@id : UInt64, @amount : BigDecimal, @optional_amount : BigDecimal?)
+    end
+  end
+
+  struct GetPreciseValueParams
+    getter id : UInt64
+
+    def initialize(@id : UInt64)
+    end
+  end
+
+  struct PreciseValuesByAmountsRow
+    getter id : UInt64
+
+    def initialize(@id : UInt64)
+    end
+  end
+
+  struct PreciseValuesByAmountsParams
+    # 精确数值
+    getter amounts : Array(BigDecimal)
+
+    def initialize(@amounts : Array(BigDecimal))
+    end
+  end
+
+  struct SetOptionalPreciseValueParams
+    # 可空精确数值
+    getter amount : BigDecimal?
+    getter id : UInt64
+
+    def initialize(@amount : BigDecimal?, @id : UInt64)
+    end
+  end
+
+  struct ExecutePreciseValueParams
+    # 精确数值
+    getter amount : BigDecimal
+    # 可空精确数值
+    getter optional_amount : BigDecimal?
+
+    def initialize(@amount : BigDecimal, @optional_amount : BigDecimal?)
+    end
+  end
+
+  struct CountPreciseInsertParams
+    # 精确数值
+    getter amount : BigDecimal
+    # 可空精确数值
+    getter optional_amount : BigDecimal?
+
+    def initialize(@amount : BigDecimal, @optional_amount : BigDecimal?)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -1042,8 +1225,8 @@ module Example::MySQLStore
       end
     end
 
-    private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-      return yield @db unless @statement_timeout_ms || cancellation || temporal
+    private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, unsigned_insert_id : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      return yield @db unless @statement_timeout_ms || cancellation || temporal || unsigned_insert_id
       __crsql_with_connection do |connection|
         mysql = connection.as(MySql::Connection)
         mysql.__crsql_require_utc if temporal
@@ -1795,6 +1978,178 @@ module Example::MySQLStore
           __crsql_executor.query_one?(GET_TEMPORAL_VALUE_SQL, id) do |__sqlc_rs|
             GetTemporalValueRow.new(__sqlc_rs.read(Time), __sqlc_rs.read(Time))
           end
+        end
+      end
+    end
+
+    CREATE_PRECISE_VALUE_SQL = "INSERT INTO precise_values (amount, optional_amount)\nVALUES (?, ?)"
+
+    # Source: "query.sql"
+    def create_precise_value(params : CreatePreciseValueParams) : UInt64
+      self.create_precise_value(amount: params.amount, optional_amount: params.optional_amount)
+    end
+
+    # Source: "query.sql"
+    def create_precise_value(*, amount : BigDecimal, optional_amount : BigDecimal?) : UInt64
+      __crsql_observe("CreatePreciseValue") do
+        __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
+          __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(CREATE_PRECISE_VALUE_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(__crsql_to_db(optional_amount, MySQLDecimalConverter))).last_insert_id
+        end
+      end
+    end
+
+    INSERT_PRECISE_VALUE_SQL = "INSERT INTO precise_values (amount, optional_amount)\nVALUES (?, ?)"
+
+    # Source: "query.sql"
+    def insert_precise_value(params : InsertPreciseValueParams) : MySql::UnsignedExecResult
+      self.insert_precise_value(amount: params.amount, optional_amount: params.optional_amount)
+    end
+
+    # Source: "query.sql"
+    def insert_precise_value(*, amount : BigDecimal, optional_amount : BigDecimal?) : MySql::UnsignedExecResult
+      __crsql_observe("InsertPreciseValue") do
+        __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
+          __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(INSERT_PRECISE_VALUE_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(__crsql_to_db(optional_amount, MySQLDecimalConverter)))
+        end
+      end
+    end
+
+    GET_PRECISE_VALUE_SQL = "SELECT id, amount, optional_amount FROM precise_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_precise_value(params : GetPreciseValueParams) : PreciseValuesRow
+      self.get_precise_value(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_precise_value?(params : GetPreciseValueParams) : PreciseValuesRow?
+      self.get_precise_value?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_precise_value(*, id : UInt64) : PreciseValuesRow
+      __crsql_observe("GetPreciseValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(GET_PRECISE_VALUE_SQL, id) do |__sqlc_rs|
+            PreciseValuesRow.new(__sqlc_rs.read(UInt64), MySQLDecimalConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), MySQLDecimalConverter))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_precise_value?(*, id : UInt64) : PreciseValuesRow?
+      __crsql_observe("GetPreciseValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(GET_PRECISE_VALUE_SQL, id) do |__sqlc_rs|
+            PreciseValuesRow.new(__sqlc_rs.read(UInt64), MySQLDecimalConverter.from_db(__sqlc_rs.read(String)), __crsql_from_db(__sqlc_rs.read(String?), MySQLDecimalConverter))
+          end
+        end
+      end
+    end
+
+    PRECISE_VALUES_BY_AMOUNTS_SQL = "SELECT id FROM precise_values WHERE amount IN (/*SLICE:amounts*/?) ORDER BY id"
+
+    # Source: "query.sql"
+    def precise_values_by_amounts(params : PreciseValuesByAmountsParams) : Array(PreciseValuesByAmountsRow)
+      self.precise_values_by_amounts(amounts: params.amounts)
+    end
+
+    # Source: "query.sql"
+    def precise_values_by_amounts(params : PreciseValuesByAmountsParams, &) : Nil
+      self.precise_values_by_amounts(amounts: params.amounts) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def precise_values_by_amounts(*, amounts : Array(BigDecimal)) : Array(PreciseValuesByAmountsRow)
+      __crsql_observe("PreciseValuesByAmounts") do
+        raise ArgumentError.new("sqlc.slice parameter amounts must not be empty") if amounts.empty?
+        __crsql_dynamic_value_0 = amounts.map { |__crsql_element| MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(__crsql_element)) }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id FROM precise_values WHERE amount IN (/*SLICE:amounts*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            PreciseValuesByAmountsRow.new(__sqlc_rs.read(UInt64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def precise_values_by_amounts(*, amounts : Array(BigDecimal), &) : Nil
+      __crsql_observe("PreciseValuesByAmounts") do
+        raise ArgumentError.new("sqlc.slice parameter amounts must not be empty") if amounts.empty?
+        __crsql_dynamic_value_0 = amounts.map { |__crsql_element| MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(__crsql_element)) }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id FROM precise_values WHERE amount IN (/*SLICE:amounts*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            yield PreciseValuesByAmountsRow.new(__sqlc_rs.read(UInt64))
+          end
+          nil
+        end
+      end
+    end
+
+    SET_OPTIONAL_PRECISE_VALUE_SQL = "UPDATE precise_values SET optional_amount = ? WHERE id = ?"
+
+    # Source: "query.sql"
+    def set_optional_precise_value(params : SetOptionalPreciseValueParams) : Int64
+      self.set_optional_precise_value(amount: params.amount, id: params.id)
+    end
+
+    # Source: "query.sql"
+    def set_optional_precise_value(*, amount : BigDecimal?, id : UInt64) : Int64
+      __crsql_observe("SetOptionalPreciseValue") do
+        __crsql_execute(read_only: false) do |__crsql_executor|
+          __crsql_executor.exec(SET_OPTIONAL_PRECISE_VALUE_SQL, MySql::DecimalValue.wrap(__crsql_to_db(amount, MySQLDecimalConverter)), id).rows_affected
+        end
+      end
+    end
+
+    EXECUTE_PRECISE_VALUE_SQL = "INSERT INTO precise_values (amount, optional_amount)\nVALUES (?, ?)"
+
+    # Source: "query.sql"
+    def execute_precise_value(params : ExecutePreciseValueParams) : Nil
+      self.execute_precise_value(amount: params.amount, optional_amount: params.optional_amount)
+    end
+
+    # Source: "query.sql"
+    def execute_precise_value(*, amount : BigDecimal, optional_amount : BigDecimal?) : Nil
+      __crsql_observe("ExecutePreciseValue") do
+        __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
+          __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(EXECUTE_PRECISE_VALUE_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(__crsql_to_db(optional_amount, MySQLDecimalConverter)))
+          nil
+        end
+      end
+    end
+
+    COUNT_PRECISE_INSERT_SQL = "INSERT INTO precise_values (amount, optional_amount)\nVALUES (?, ?)"
+
+    # Source: "query.sql"
+    def count_precise_insert(params : CountPreciseInsertParams) : Int64
+      self.count_precise_insert(amount: params.amount, optional_amount: params.optional_amount)
+    end
+
+    # Source: "query.sql"
+    def count_precise_insert(*, amount : BigDecimal, optional_amount : BigDecimal?) : Int64
+      __crsql_observe("CountPreciseInsert") do
+        __crsql_execute(read_only: false, unsigned_insert_id: true) do |__crsql_executor|
+          __crsql_executor.as(MySql::Connection).__crsql_exec_unsigned(COUNT_PRECISE_INSERT_SQL, MySql::DecimalValue.wrap(MySQLDecimalConverter.to_db(amount)), MySql::DecimalValue.wrap(__crsql_to_db(optional_amount, MySQLDecimalConverter))).rows_affected
         end
       end
     end

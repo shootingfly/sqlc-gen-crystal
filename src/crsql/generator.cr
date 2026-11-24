@@ -24,6 +24,18 @@ module CrSQL
       @uses_copy = false
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
 
+      unless @options.mysql_unsigned_insert_ids.empty?
+        raise Error.new("mysql_unsigned_insert_ids is only supported with MySQL") unless @request.settings.engine == "mysql"
+        names = @options.mysql_unsigned_insert_ids
+        raise Error.new("Duplicate mysql_unsigned_insert_ids query") unless names.uniq.size == names.size
+        names.each do |name|
+          query = @request.queries.find { |candidate| candidate.name == name } || raise Error.new("Unknown mysql_unsigned_insert_ids query #{name.inspect}")
+          unless query.insert_into_table && %w(:exec :execrows :execresult :execlastid).includes?(query.cmd)
+            raise Error.new("mysql_unsigned_insert_ids #{name} requires an INSERT execution query")
+          end
+        end
+      end
+
       @options.nullable_results.each do |query_name, columns|
         query = @request.queries.find { |candidate| candidate.name == query_name }
         raise Error.new("Unknown nullable_results query #{query_name.inspect}") unless query
@@ -67,6 +79,7 @@ module CrSQL
       reserved.concat(%w(MySQLJSONConverter Queries QueryEvent QueryObserver Array Enum Nil Object DB PG JSON UUID))
       reserved << "ArrayBuffer" if @mapper.uses_arrays
       reserved << "SQLiteTimeConverter" if @mapper.uses_precise_time
+      reserved.concat(%w(BigDecimal MySQLDecimalConverter)) if @mapper.uses_precise_decimal
       reserved.concat(%w(CancellationToken QueryCancelled QueryTimeout QueryCancellationError SQLiteControlState MySQLQueryControl)) unless @request.settings.engine == "postgresql"
       enums = @mapper.enums.generate(reserved)
       contents = String.build do |io|
@@ -75,6 +88,7 @@ module CrSQL
         if @request.settings.engine == "mysql"
           io << RuntimeMySQL::AUTH << "\n" << RuntimeMySQL::TYPES << "\n" << RuntimeMySQL::TIME << "\n"
           io << "require \"json\"\n" if @mapper.uses_json
+          io << "require \"big\"\n" if @mapper.uses_precise_decimal
         end
         io << RuntimeControl::MYSQL_DRIVER << "\n" if @request.settings.engine == "mysql"
         io << RuntimeControl::SQLITE_DRIVER << "\n" if @request.settings.engine == "sqlite"
@@ -87,6 +101,7 @@ module CrSQL
         io << RuntimeControl::SQLITE_STATE if @request.settings.engine == "sqlite"
         io << RuntimeControl::MYSQL_QUERY if @request.settings.engine == "mysql"
         io << RuntimeMySQL::JSON_CONVERTER if @mapper.uses_json
+        io << RuntimeMySQL::DECIMAL_CONVERTER if @mapper.uses_precise_decimal
         io << RuntimeTypes::SQLITE_PRECISE_TIME if @mapper.uses_precise_time
         io << enums
         io << RuntimeTypes::TIME if @mapper.uses_time
@@ -202,17 +217,32 @@ module CrSQL
           body << "          yield #{row_type}.new(#{reads})\n        end\n        nil\n      end\n"
         end
       when ":exec", ":execrows", ":execresult", ":execlastid"
-        return_type = {":execlastid" => "Int64", ":exec" => "Nil", ":execrows" => "Int64", ":execresult" => "DB::ExecResult"}[query.cmd]
+        return_type = execution_result_type(query)
         emit_observed_method(queries, query, method_name, signature, return_type) do |body|
           body << setup
           body << "      #{execution_call(query)} do |#{executor}|\n"
-          body << "        #{executor}.exec(#{statement}#{arguments})"
+          action = unsigned_insert_id?(query) ? "as(MySql::Connection).__crsql_exec_unsigned" : "exec"
+          body << "        #{executor}.#{action}(#{statement}#{arguments})"
           body << ".rows_affected" if query.cmd == ":execrows"
           body << ".last_insert_id" if query.cmd == ":execlastid"
           body << "\n"
           body << "        nil\n" if query.cmd == ":exec"
           body << "      end\n"
         end
+      end
+    end
+
+    private def unsigned_insert_id?(query) : Bool
+      @request.settings.engine == "mysql" && @options.mysql_unsigned_insert_ids.includes?(query.name)
+    end
+
+    private def execution_result_type(query) : String
+      case query.cmd
+      when ":execlastid" then unsigned_insert_id?(query) ? "UInt64" : "Int64"
+      when ":execresult" then unsigned_insert_id?(query) ? "MySql::UnsignedExecResult" : "DB::ExecResult"
+      when ":execrows"   then "Int64"
+      when ":exec"       then "Nil"
+      else                    raise Error.new("Unsupported execution command #{query.cmd}")
       end
     end
 
@@ -226,7 +256,7 @@ module CrSQL
           %w(date datetime timestamp).includes?(column.type.name.downcase)
         end
       end
-      "__crsql_execute(read_only: #{SQL.read_only?(query.text)}#{temporal ? ", temporal: true" : ""})"
+      "__crsql_execute(read_only: #{SQL.read_only?(query.text)}#{temporal ? ", temporal: true" : ""}#{unsigned_insert_id?(query) ? ", unsigned_insert_id: true" : ""})"
     end
 
     private def emit_observed_method(io, query, name, signature, return_type, &)
@@ -249,12 +279,10 @@ module CrSQL
     private def emit_params_overloads(io, query, method_name, params_type, names, row_type)
       arguments = names.map { |name| "#{name}: params.#{name}" }.join(", ")
       return_type = case query.cmd
-                    when ":one"                     then row_type
-                    when ":many"                    then "Array(#{row_type})"
-                    when ":exec"                    then "Nil"
-                    when ":execrows", ":execlastid" then "Int64"
-                    when ":execresult"              then "DB::ExecResult"
-                    else                                 raise Error.new("Unsupported parameter record command #{query.cmd}")
+                    when ":one"                                             then row_type
+                    when ":many"                                            then "Array(#{row_type})"
+                    when ":exec", ":execrows", ":execlastid", ":execresult" then execution_result_type(query)
+                    else                                                         raise Error.new("Unsupported parameter record command #{query.cmd}")
                     end
       emit_query_doc(io, query)
       io << "    def #{method_name}(params : #{params_type}) : #{return_type}\n"

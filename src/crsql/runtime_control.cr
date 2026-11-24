@@ -24,8 +24,8 @@ module CrSQL::RuntimeControl
   CRYSTAL
 
   MYSQL_EXECUTE = <<-'CRYSTAL'
-      private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-        return yield @db unless @statement_timeout_ms || cancellation || temporal
+      private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, temporal : Bool = false, unsigned_insert_id : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        return yield @db unless @statement_timeout_ms || cancellation || temporal || unsigned_insert_id
         __crsql_with_connection do |connection|
           mysql = connection.as(MySql::Connection)
           mysql.__crsql_require_utc if temporal

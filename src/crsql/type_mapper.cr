@@ -25,7 +25,7 @@ module CrSQL
       "int" => "Int32", "integer" => "Int32", "bigint" => "Int64",
       "bigint signed" => "Int64", "bigint unsigned" => "UInt64",
       "float" => "Float32", "double" => "Float64", "real" => "Float64",
-      "decimal" => "Float64", "numeric" => "Float64",
+      "decimal" => "String", "numeric" => "String",
       "bool" => "Bool", "boolean" => "Bool",
       "char" => "String", "varchar" => "String", "var_string" => "String", "text" => "String",
       "tinytext" => "String", "mediumtext" => "String", "longtext" => "String",
@@ -67,6 +67,7 @@ module CrSQL
     getter uses_arrays = false
     getter uses_time = false
     getter uses_json = false
+    getter uses_precise_decimal = false
     getter uses_precise_time = false
     getter uses_array_bind = false
     @default_schema : String
@@ -140,6 +141,15 @@ module CrSQL
 
     def bind(column : Protocol::Column, name : String) : String
       mapping = resolve(column)
+      if mysql_decimal?(column) && mapping.read_type == "String"
+        value = if converter = mapping.converter
+                  @uses_converters = true
+                  column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
+                else
+                  name
+                end
+        return "MySql::DecimalValue.wrap(#{value})"
+      end
       if converter = mapping.converter
         @uses_converters = true
         column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
@@ -168,10 +178,14 @@ module CrSQL
       validate_column(column)
       @uses_time = true if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
       if rule = override_for(column, table)
-        read_type = rule.db_read_type || wire_type(column)
+        read_type = rule.db_read_type || (mysql_decimal?(column) && rule.crystal_type == "Float64" ? "Float64" : wire_type(column))
         if mysql_decimal?(column)
-          unless read_type == "Float64" && (rule.crystal_type == "Float64" || rule.db_read_type == "Float64")
-            raise Error.new("crystal-mysql reads DECIMAL/NUMERIC as Float64 (lossy); explicitly configure Float64 or cast to CHAR for lossless strings")
+          unless %w(String Float64).includes?(read_type)
+            raise Error.new("MySQL DECIMAL/NUMERIC requires String (exact) or explicit Float64 (lossy) as db_read_type")
+          end
+          if rule.crystal_type == "BigDecimal" && read_type == "String" && rule.converter.nil?
+            @uses_precise_decimal = true
+            return Resolution.new("BigDecimal", "String", "MySQLDecimalConverter")
           end
         end
         if rule.converter.nil? && rule.crystal_type != read_type
@@ -198,7 +212,8 @@ module CrSQL
         return Resolution.new("JSON::Any", "String", "MySQLJSONConverter")
       end
       if mysql_decimal?(column)
-        raise Error.new("MySQL DECIMAL/NUMERIC requires an explicit Float64 override (lossy); cast to CHAR for lossless strings")
+        @uses_precise_decimal = true
+        return Resolution.new("BigDecimal", "String", "MySQLDecimalConverter")
       end
       type = wire_type(column)
       Resolution.new(type, type)

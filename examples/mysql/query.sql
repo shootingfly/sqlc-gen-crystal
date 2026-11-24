@@ -84,3 +84,28 @@ INSERT INTO temporal_values (id, moment, wall_clock) VALUES (?, ?, ?);
 
 -- name: GetTemporalValue :one
 SELECT moment, wall_clock FROM temporal_values WHERE id = ?;
+
+-- name: CreatePreciseValue :execlastid
+INSERT INTO precise_values (amount, optional_amount)
+VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
+
+-- name: InsertPreciseValue :execresult
+INSERT INTO precise_values (amount, optional_amount)
+VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
+
+-- name: GetPreciseValue :one
+SELECT id, amount, optional_amount FROM precise_values WHERE id = sqlc.arg(id);
+
+-- name: PreciseValuesByAmounts :many
+SELECT id FROM precise_values WHERE amount IN (sqlc.slice('amounts')) ORDER BY id;
+
+-- name: SetOptionalPreciseValue :execrows
+UPDATE precise_values SET optional_amount = sqlc.narg(amount) WHERE id = sqlc.arg(id);
+
+-- name: ExecutePreciseValue :exec
+INSERT INTO precise_values (amount, optional_amount)
+VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
+
+-- name: CountPreciseInsert :execrows
+INSERT INTO precise_values (amount, optional_amount)
+VALUES (sqlc.arg(amount), sqlc.narg(optional_amount));
