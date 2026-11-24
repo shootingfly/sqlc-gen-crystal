@@ -101,10 +101,29 @@ class MySql::ResultSet
     mysql_read do |packet, column|
       if {0x00_u8, 0xf6_u8}.includes?(column.column_type_code)
         packet.read_lenenc_string
+      elsif {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(column.column_type_code)
+        __crsql_calendar_text(packet, column.column_type_code == 0x0a_u8)
       else
         __crsql_read_value(packet, column).as(String)
       end
     end
+  end
+
+  private def __crsql_calendar_text(packet, date_only : Bool) : String
+    length = packet.read_byte!
+    unless (date_only ? {0_u8, 4_u8}.includes?(length) : {0_u8, 4_u8, 7_u8, 11_u8}.includes?(length))
+      raise DB::Error.new("Invalid MySQL calendar value length")
+    end
+    year = length >= 4 ? packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i : 0
+    month = length >= 4 ? packet.read_byte!.to_i : 0
+    day = length >= 4 ? packet.read_byte!.to_i : 0
+    date = "#{year.to_s.rjust(4, '0')}-#{month.to_s.rjust(2, '0')}-#{day.to_s.rjust(2, '0')}"
+    return date if date_only
+    hour = length >= 7 ? packet.read_byte!.to_i : 0
+    minute = length >= 7 ? packet.read_byte!.to_i : 0
+    second = length >= 7 ? packet.read_byte!.to_i : 0
+    microsecond = length == 11 ? packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian) : 0_u32
+    "#{date} #{hour.to_s.rjust(2, '0')}:#{minute.to_s.rjust(2, '0')}:#{second.to_s.rjust(2, '0')}.#{microsecond.to_s.rjust(6, '0')}"
   end
 
   private def __crsql_read_value(packet, column)
@@ -198,6 +217,20 @@ end
 struct MySql::Type::NewDecimal
   def self.write(packet, value : MySql::DecimalValue)
     packet.write_lenenc_string(value.text)
+  end
+end
+
+class MySql::TextResultSet
+  def read(type : String.class) : String
+    read(String?).as(String)
+  end
+
+  def read(type : String?.class) : String?
+    if {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(@columns[@column_index].column_type_code)
+      mysql_read { |packet, _, length| packet.read_string(length) }
+    else
+      super
+    end
   end
 end
 
