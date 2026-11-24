@@ -158,6 +158,14 @@ module CrSQL::RuntimeQueries
 
   CRYSTAL
 
+  SQLITE_EXECUTE = <<-'CRYSTAL'
+      private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        yield @db
+      end
+  CRYSTAL
+
+  SQLITE_SETUP = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", MYSQL_TIMEOUT.sub("MySQL", "SQLite")).sub("    __CRSQL_EXECUTE__", SQLITE_EXECUTE + "\n\n")
+
   SETUP       = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
   MYSQL_SETUP = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", MYSQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_EXECUTE + "\n\n")
 end

@@ -34,6 +34,17 @@ module CrSQL
       "enum" => "String", "set" => "String",
     }
 
+    SQLITE_TYPES = {
+      "integer" => "Int64", "int" => "Int64", "tinyint" => "Int64",
+      "smallint" => "Int64", "mediumint" => "Int64", "bigint" => "Int64",
+      "int2" => "Int64", "int8" => "Int64", "unsigned big int" => "Int64",
+      "real" => "Float64", "double" => "Float64", "double precision" => "Float64", "float" => "Float64",
+      "text" => "String", "varchar" => "String", "character" => "String", "char" => "String",
+      "varying character" => "String", "nchar" => "String", "native character" => "String", "nvarchar" => "String", "clob" => "String",
+      "blob" => "Bytes", "bool" => "Bool", "boolean" => "Bool",
+      "date" => "String", "datetime" => "Time", "timestamp" => "Time",
+    }
+
     ALIASES = {
       "smallint" => "int2", "integer" => "int4", "int" => "int4", "bigint" => "int8",
       "serial" => "int4", "serial4" => "int4", "serial8" => "int8", "bigserial" => "int8",
@@ -148,7 +159,7 @@ module CrSQL
         end
         return Resolution.new(rule.crystal_type, read_type, rule.converter)
       end
-      if definition = (@engine == "mysql" ? nil : @enums.find(canonical_type(column.type)))
+      if definition = (@engine != "postgresql" ? nil : @enums.find(canonical_type(column.type)))
         @enums.use(definition)
         return Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
           column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
@@ -168,6 +179,9 @@ module CrSQL
 
     private def wire_type(column)
       identity = canonical_type(column.type)
+      if @engine == "sqlite"
+        return SQLITE_TYPES[column.type.name.downcase]? || raise Error.new("Unsupported SQLite database type #{column.type.name.inspect}; add an explicit cast or configure db_read_type and a converter")
+      end
       if @engine == "mysql"
         return "String" if @mysql_enum_types.includes?(column.type.name)
         name = column.type.name.downcase
@@ -192,6 +206,7 @@ module CrSQL
     end
 
     private def validate_column(column)
+      raise Error.new("SQLite arrays are not supported") if @engine == "sqlite" && column.is_array
       if @engine == "mysql"
         raise Error.new("MySQL arrays are not supported") if column.is_array
         raise Error.new("Unsigned MySQL integers are not supported by crystal-mysql; add an explicit signed cast") if column.is_unsigned
@@ -221,7 +236,7 @@ module CrSQL
     end
 
     private def canonical_type(value : String) : String
-      return value.downcase if @engine == "mysql"
+      return value.downcase unless @engine == "postgresql"
       parts = value.split('.')
       name = parts.last
       schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) || ALIASES.has_key?(name) ? "pg_catalog" : @default_schema)

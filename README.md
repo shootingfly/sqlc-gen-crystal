@@ -1,10 +1,12 @@
 # crsql
 
-用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL 或 MySQL 数据访问代码。
+用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL、MySQL 或 SQLite 数据访问代码。
 
 仓库、Shard 项目名和可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
 
 MySQL 项目可使用 `crsql init --engine mysql --module App::Store`，并在应用中安装 `crystal-lang/crystal-mysql` 驱动。现有项目将配置中的 `engine` 设为 `mysql` 即可，详见 [MySQL 支持说明](docs/mysql.md)。
+
+SQLite 项目使用 `crsql init --engine sqlite --module App::Store`，应用安装 `crystal-lang/crystal-sqlite3` 驱动。支持 `RETURNING`、自增主键和动态列表，详见 [SQLite 支持说明](docs/sqlite.md)。
 
 ## 安装
 
@@ -120,7 +122,7 @@ RETURNING id, name, bio;
 | `:batchone` | 每份参数读取一行，返回结果数组；带 `?` 的方法允许某份参数查不到记录 |
 | `:batchmany` | 每份参数读取多行，返回分组数组 |
 | `:batchexec` | 逐份执行，返回每次的 `DB::ExecResult` |
-| `:execlastid` | MySQL 自增主键，返回 `Int64` |
+| `:execlastid` | MySQL、SQLite 自增主键，返回 `Int64` |
 | `:copyfrom` | 使用 PostgreSQL `COPY FROM STDIN` 导入，返回服务器实际插入行数 |
 
 查询名称不能与生成器的 `transaction`、`with_transaction` 等方法冲突，冲突时会在生成阶段报错。

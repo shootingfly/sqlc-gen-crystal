@@ -41,8 +41,8 @@ describe CrSQL do
   end
 
   it "rejects unsupported engines, annotations and misspelled options" do
-    expect_raises(CrSQL::Error, /Only PostgreSQL and MySQL/) do
-      CrSQL.generate(request_with("[]", engine: "sqlite"))
+    expect_raises(CrSQL::Error, /Only PostgreSQL, MySQL and SQLite/) do
+      CrSQL.generate(request_with("[]", engine: "oracle"))
     end
     expect_raises(CrSQL::Error, /Unsupported query annotation/) do
       CrSQL.generate(request_with(%([{"name":"Unknown","cmd":":unsupported","text":"SELECT 1"}])))

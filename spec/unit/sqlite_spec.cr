@@ -1,0 +1,53 @@
+require "../spec_helper"
+
+describe "SQLite generation" do
+  it "uses the SQLite driver and excludes other database runtime helpers" do
+    source = generated_source(request_with("[]", engine: "sqlite"))
+    source.should contain(%(require "sqlite3"))
+    source.should_not contain(%(require "pg"))
+    source.should_not contain(%(require "mysql"))
+    source.should_not contain("pg_catalog")
+    source.should_not contain("__crsql_mysql_bytes")
+    source.should contain("statement_timeout is not supported with SQLite")
+  end
+
+  it "uses SQLite integer widths, floats and driver-supported conversions" do
+    mapper = CrSQL::TypeMapper.new(engine: "sqlite")
+    {"smallint" => "Int64", "integer" => "Int64", "bigint" => "Int64",
+     "float" => "Float64", "real" => "Float64", "text" => "String",
+     "blob" => "Bytes", "boolean" => "Bool", "date" => "String", "datetime" => "Time"}.each do |db_type, type|
+      column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{db_type.to_json}}}))
+      mapper.map(column).should eq("#{type}?")
+    end
+  end
+
+  it "rejects ambiguous numeric declarations, unknown types and arrays" do
+    mapper = CrSQL::TypeMapper.new(engine: "sqlite")
+    %w(numeric decimal money any).each do |type|
+      column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{type.to_json}}}))
+      expect_raises(CrSQL::Error, /Unsupported SQLite/) { mapper.map(column) }
+    end
+    column = CrSQL::Protocol::Column.from_json(%({"type":{"name":"integer"},"is_array":true}))
+    expect_raises(CrSQL::Error, /SQLite arrays/) { mapper.map(column) }
+  end
+
+  it "keeps SQLite identifier quotes and literals out of placeholder parsing" do
+    sql = <<-'SQL'
+      SELECT [a?], `?`, "?", 'it''s ?', '?' --?
+      FROM a WHERE x = ?1 AND y = /*SLICE:ids*/?;
+      SQL
+    CrSQL::SQL.tokens(sql, sqlite: true).count { |token| token.text == "?" }.should eq(2)
+  end
+
+  it "supports explicit storage overrides for ambiguous declarations" do
+    options = CrSQL::Protocol::Options.from_json(%({"overrides":[{"db_type":"numeric","crystal_type":"String","db_read_type":"String"}]}))
+    mapper = CrSQL::TypeMapper.new(options, engine: "sqlite")
+    mapper.map(CrSQL::Protocol::Column.from_json(%({"type":{"name":"numeric"}}))).should eq("String?")
+  end
+
+  it "rejects PostgreSQL COPY for SQLite" do
+    expect_raises(CrSQL::Error, /only supported with PostgreSQL/) do
+      generated_source(request_with(%([{"name":"Copy","cmd":":copyfrom","text":"INSERT INTO a VALUES (?)"}]), engine: "sqlite"))
+    end
+  end
+end

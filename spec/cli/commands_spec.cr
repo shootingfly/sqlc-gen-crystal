@@ -75,9 +75,22 @@ describe "crsql commands" do
     end
   end
 
+  it "initializes and generates a runnable SQLite project" do
+    with_project do |directory|
+      result = crsql(["init", "--engine", "sqlite", "--module", "Demo::SQLite"], directory)
+      result[0].should eq(0), result[2]
+      YAML.parse(File.read(File.join(directory, "sqlc.yaml")))["sql"][0]["engine"].as_s.should eq("sqlite")
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.read(File.join(directory, "src/db/queries.cr"))
+      generated.should contain(%(require "sqlite3"))
+      generated.should contain("RETURNING id, name, bio")
+    end
+  end
+
   it "rejects an unknown initialization engine without writing files" do
     with_project do |directory|
-      crsql(["init", "--engine", "sqlite"], directory)[0].should eq(1)
+      crsql(["init", "--engine", "oracle"], directory)[0].should eq(1)
       Dir.children(directory).should be_empty
     end
   end

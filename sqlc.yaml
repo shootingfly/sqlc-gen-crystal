@@ -101,3 +101,13 @@ sql:
           module: Example::MySQLStore
           emit_table_models: true
           emit_params_struct: true
+  - engine: sqlite
+    schema: examples/sqlite/schema.sql
+    queries: examples/sqlite/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/sqlite/generated
+        options:
+          module: Example::SQLiteStore
+          emit_table_models: true
+          emit_params_struct: true
