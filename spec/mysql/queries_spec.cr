@@ -83,8 +83,10 @@ describe Example::MySQLStore::Queries do
       row.double_value.should eq(2.5)
       row.amount.should be_close(123.45, 0.00001)
       row.optional_amount.should be_nil
+      queries.get_optional_amount(id: 1_i64).amount.should be_nil
       tx.connection.exec("UPDATE type_values SET optional_amount = ? WHERE id = 1", 12.5)
       queries.get_types(id: 1_i64).optional_amount.should eq(12.5)
+      queries.get_optional_amount(id: 1_i64).amount.should eq("12.50")
       row.flag.should eq(1_i8)
       row.payload.should eq(Bytes[0, 255, 42])
       row.fixed_payload.should be_nil

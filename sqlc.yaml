@@ -101,6 +101,8 @@ sql:
           module: Example::MySQLStore
           emit_table_models: true
           emit_params_struct: true
+          nullable_results:
+            GetOptionalAmount: [amount]
           # This example intentionally accepts the driver's floating-point decimal values.
           overrides:
             - db_type: decimal
@@ -115,3 +117,6 @@ sql:
           module: Example::SQLiteStore
           emit_table_models: true
           emit_params_struct: true
+          nullable_results:
+            GetOptionalText: [value]
+            GetAuthorWithOptionalTypes: [value]

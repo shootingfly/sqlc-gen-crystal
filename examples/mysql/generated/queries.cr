@@ -184,6 +184,21 @@ module Example::MySQLStore
     end
   end
 
+  struct GetOptionalAmountRow
+    getter id : Int64
+    getter amount : String?
+
+    def initialize(@id : Int64, @amount : String?)
+    end
+  end
+
+  struct GetOptionalAmountParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -623,6 +638,40 @@ module Example::MySQLStore
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one?(GET_EXACT_VALUE_SQL, id) do |__sqlc_rs|
             GetExactValueRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
+          end
+        end
+      end
+    end
+
+    GET_OPTIONAL_AMOUNT_SQL = "SELECT id, CAST(optional_amount AS CHAR) AS amount FROM type_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_optional_amount(params : GetOptionalAmountParams) : GetOptionalAmountRow
+      self.get_optional_amount(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_optional_amount?(params : GetOptionalAmountParams) : GetOptionalAmountRow?
+      self.get_optional_amount?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_optional_amount(*, id : Int64) : GetOptionalAmountRow
+      __crsql_observe("GetOptionalAmount") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_OPTIONAL_AMOUNT_SQL, id) do |__sqlc_rs|
+            GetOptionalAmountRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_optional_amount?(*, id : Int64) : GetOptionalAmountRow?
+      __crsql_observe("GetOptionalAmount") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_OPTIONAL_AMOUNT_SQL, id) do |__sqlc_rs|
+            GetOptionalAmountRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
           end
         end
       end

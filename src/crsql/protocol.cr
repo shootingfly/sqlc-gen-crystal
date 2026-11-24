@@ -14,7 +14,7 @@ module CrSQL::Protocol
 
     getter name : String = ""
     getter type : Identifier
-    getter not_null : Bool = false
+    property not_null : Bool = false
     @[JSON::Field(key: "unsigned")]
     getter is_unsigned : Bool = false
     getter is_array : Bool = false
@@ -67,11 +67,20 @@ module CrSQL::Protocol
     getter name : String
     getter text : String
     getter cmd : String
-    getter columns : Array(Column) = [] of Column
+    property columns : Array(Column) = [] of Column
     getter params : Array(Parameter) = [] of Parameter
     getter filename : String = ""
     getter comments : Array(String) = [] of String
     getter insert_into_table : Identifier?
+
+    def with_nullable_results(names : Array(String)) : self
+      copy = self
+      copy.columns = columns.map do |column|
+        column.not_null = false if names.includes?(column.name)
+        column
+      end
+      copy
+    end
   end
 
   struct Settings
@@ -92,6 +101,7 @@ module CrSQL::Protocol
     getter requires : Array(String) = [] of String
     getter overrides : Array(TypeOverride) = [] of TypeOverride
     getter rename : Hash(String, String) = {} of String => String
+    getter nullable_results : Hash(String, Array(String)) = {} of String => Array(String)
   end
 
   struct TypeOverride

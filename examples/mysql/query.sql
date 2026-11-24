@@ -41,3 +41,6 @@ VALUES (sqlc.arg(id), CAST(sqlc.arg(amount) AS CHAR));
 
 -- name: GetExactValue :one
 SELECT id, CAST(amount AS CHAR) AS amount FROM exact_values WHERE id = sqlc.arg(id);
+
+-- name: GetOptionalAmount :one
+SELECT id, CAST(optional_amount AS CHAR) AS amount FROM type_values WHERE id = sqlc.arg(id);

@@ -48,3 +48,10 @@ WHERE name <> sqlc.arg(excluded)
 AND (id IN (sqlc.slice('ids')) OR id IN (sqlc.slice('other_ids')) OR id IN (sqlc.slice('ids')))
 AND (name = sqlc.arg(name) OR bio = sqlc.arg(name))
 ORDER BY id;
+
+-- name: GetOptionalText :one
+SELECT id, CAST(optional_value AS TEXT) AS value FROM type_values WHERE id = sqlc.arg(id);
+
+-- name: GetAuthorWithOptionalTypes :many
+SELECT a.id, CAST(t.optional_value AS TEXT) AS value
+FROM authors a LEFT JOIN type_values t ON t.id = a.id ORDER BY a.id;

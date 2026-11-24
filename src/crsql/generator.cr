@@ -24,10 +24,21 @@ module CrSQL
       @uses_copy = false
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
 
+      @options.nullable_results.each do |query_name, columns|
+        query = @request.queries.find { |candidate| candidate.name == query_name }
+        raise Error.new("Unknown nullable_results query #{query_name.inspect}") unless query
+        raise Error.new("Duplicate nullable_results column in #{query_name}") unless columns.uniq.size == columns.size
+        columns.each do |name|
+          unless query.columns.count { |column| column.name == name } == 1
+            raise Error.new("nullable_results #{query_name}.#{name} must identify exactly one result column")
+          end
+        end
+      end
       used = Set(String).new
       models = String::Builder.new
       queries = String::Builder.new
-      @request.queries.each do |query|
+      @request.queries.each do |original_query|
+        query = original_query.with_nullable_results(@options.nullable_results[original_query.name]? || [] of String)
         begin
           method_name = Names.method_name(query.name)
           if RESERVED_METHODS.includes?(method_name) || !used.add?(method_name)
