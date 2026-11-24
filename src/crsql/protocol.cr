@@ -15,6 +15,8 @@ module CrSQL::Protocol
     getter name : String = ""
     getter type : Identifier
     getter not_null : Bool = false
+    @[JSON::Field(key: "unsigned")]
+    getter is_unsigned : Bool = false
     getter is_array : Bool = false
     getter array_dims : Int32 = 0
     getter is_sqlc_slice : Bool = false

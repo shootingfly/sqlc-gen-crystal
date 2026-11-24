@@ -59,6 +59,29 @@ describe "crsql commands" do
     end
   end
 
+  it "initializes and generates a runnable MySQL project" do
+    with_project do |directory|
+      result = crsql(["init", "--engine", "mysql", "--module", "Demo::MySQL"], directory)
+      result[0].should eq(0), result[2]
+      config = YAML.parse(File.read(File.join(directory, "sqlc.yaml")))
+      config["sql"][0]["engine"].as_s.should eq("mysql")
+      File.read(File.join(directory, "db/schema.sql")).should contain("AUTO_INCREMENT")
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.read(File.join(directory, "src/db/queries.cr"))
+      generated.should contain(%(require "mysql"))
+      generated.should contain(".last_insert_id")
+      generated.should_not contain("pg_catalog")
+    end
+  end
+
+  it "rejects an unknown initialization engine without writing files" do
+    with_project do |directory|
+      crsql(["init", "--engine", "sqlite"], directory)[0].should eq(1)
+      Dir.children(directory).should be_empty
+    end
+  end
+
   it "preserves existing source files and never inserts unrelated sample queries" do
     with_project do |directory|
       Dir.mkdir(File.join(directory, "db"))

@@ -30,10 +30,32 @@ module CrSQL
       UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id);
       SQL
 
+    MYSQL_SCHEMA = <<-SQL
+      CREATE TABLE authors (
+        id bigint NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        name text NOT NULL COMMENT '作者名称',
+        bio text COMMENT '作者简介'
+      ) COMMENT = '作者表';
+      SQL
+    MYSQL_QUERIES = <<-SQL
+      -- name: CreateAuthor :execlastid
+      INSERT INTO authors (name, bio) VALUES (sqlc.arg(name), sqlc.narg(bio));
+
+      -- name: GetAuthor :one
+      SELECT id, name, bio FROM authors WHERE id = sqlc.arg(id);
+
+      -- name: ListAuthors :many
+      SELECT id, name, bio FROM authors ORDER BY id;
+
+      -- name: RenameAuthor :execrows
+      UPDATE authors SET name = sqlc.arg(name) WHERE id = sqlc.arg(id);
+      SQL
+
     def initialize(@directory : String, @output : IO, @error : IO, @executable : String)
     end
 
-    def init(module_name : String)
+    def init(module_name : String, engine : String = "postgresql")
+      raise Error.new("Unsupported engine #{engine.inspect}") unless %w(postgresql mysql).includes?(engine)
       Names.validate_module(module_name)
       if existing = CONFIG_NAMES.find { |name| present?(File.join(@directory, name)) }
         raise Error.new("#{existing} already exists; edit it or run crsql generate")
@@ -51,10 +73,10 @@ module CrSQL
       end
       sample = !present?(schema) && !present?(queries)
       Dir.mkdir_p(db)
-      create_unless_present(schema, sample ? SCHEMA : "-- Add your database schema here.")
-      create_unless_present(queries, sample ? QUERIES : "-- Add named queries here, for example: -- name: GetAuthor :one")
-      create_unless_present(File.join(@directory, "sqlc.yaml"), config(module_name))
-      @output.puts "Next: add the pg driver to shard.yml, then run crsql generate."
+      create_unless_present(schema, sample ? (engine == "mysql" ? MYSQL_SCHEMA : SCHEMA) : "-- Add your database schema here.")
+      create_unless_present(queries, sample ? (engine == "mysql" ? MYSQL_QUERIES : QUERIES) : "-- Add named queries here, for example: -- name: GetAuthor :one")
+      create_unless_present(File.join(@directory, "sqlc.yaml"), config(module_name, engine))
+      @output.puts "Next: add the #{engine == "mysql" ? "mysql" : "pg"} driver to shard.yml, then run crsql generate."
     end
 
     def generate(file : String?) : Int32
@@ -150,7 +172,7 @@ module CrSQL
       raise Error.new("Invalid configuration #{path}: #{ex.message}")
     end
 
-    private def config(module_name)
+    private def config(module_name, engine)
       <<-YAML
       version: "2"
       plugins:
@@ -159,7 +181,7 @@ module CrSQL
             cmd: crsql
             format: json
       sql:
-        - engine: postgresql
+        - engine: #{engine}
           schema: db/schema.sql
           queries: db/queries.sql
           codegen:

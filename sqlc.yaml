@@ -91,3 +91,13 @@ sql:
             - column: books.author_id
               crystal_type: ::Example::RecordId
               converter: ::Example::RecordIdConverter
+  - engine: mysql
+    schema: examples/mysql/schema.sql
+    queries: examples/mysql/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/mysql/generated
+        options:
+          module: Example::MySQLStore
+          emit_table_models: true
+          emit_params_struct: true

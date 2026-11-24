@@ -1,8 +1,10 @@
 # crsql
 
-用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL 数据访问代码。
+用 Crystal 编写的 sqlc 插件和命令行工具。写查询，运行 `crsql generate`，得到有静态类型的 PostgreSQL 或 MySQL 数据访问代码。
 
 仓库、Shard 项目名和可执行命令统一为 **`crsql`**。当前为早期版本，生成接口在 1.0 前可能调整。
+
+MySQL 项目可使用 `crsql init --engine mysql --module App::Store`，并在应用中安装 `crystal-lang/crystal-mysql` 驱动。现有项目将配置中的 `engine` 设为 `mysql` 即可，详见 [MySQL 支持说明](docs/mysql.md)。
 
 ## 安装
 
@@ -118,6 +120,7 @@ RETURNING id, name, bio;
 | `:batchone` | 每份参数读取一行，返回结果数组；带 `?` 的方法允许某份参数查不到记录 |
 | `:batchmany` | 每份参数读取多行，返回分组数组 |
 | `:batchexec` | 逐份执行，返回每次的 `DB::ExecResult` |
+| `:execlastid` | MySQL 自增主键，返回 `Int64` |
 | `:copyfrom` | 使用 PostgreSQL `COPY FROM STDIN` 导入，返回服务器实际插入行数 |
 
 查询名称不能与生成器的 `transaction`、`with_transaction` 等方法冲突，冲突时会在生成阶段报错。
@@ -295,7 +298,7 @@ end
 
 可空列使用 `T?`；数组区分元素可空与数组本身可空，例如 `Array(Int32?)` 和 `Array(Int32?)?`。支持一至六维的已支持元素类型及枚举数组，包括 `uuid` 数组；二维整数数组生成 `Array(Array(Int32?))`。读取检查维数和下界，空数组仍可读取。结果空值推导沿用 sqlc，部分表达式的已知限制见 [设计说明](docs/design.md)。日期和时间戳仍映射为 `Time`，调用方应明确日期和时区语义。
 
-数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。当前仅支持 PostgreSQL；部分扩展类型及数组元素仍需转换器或显式类型转换。生成器不管理全局连接、自动关联加载或对象状态。
+数据库枚举自动映射为独立类型；其他自定义类型需配置合适的读取类型与转换器。MySQL 的类型映射和驱动限制见 [MySQL 支持说明](docs/mysql.md)；PostgreSQL 的部分扩展类型及数组元素仍需转换器或显式类型转换。生成器不管理全局连接、自动关联加载或对象状态。
 
 ## 开发与验证
 

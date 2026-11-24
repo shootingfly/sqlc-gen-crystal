@@ -17,22 +17,14 @@ module CrSQL::RuntimeQueries
 
   CRYSTAL
 
-  SETUP = <<-'CRYSTAL'
+  SETUP_TEMPLATE = <<-'CRYSTAL'
       @db : DB::Database | DB::Connection
       @transaction : DB::Transaction?
       @statement_timeout_ms : Int32?
       getter observer : QueryObserver?
 
       def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil)
-        @statement_timeout_ms = statement_timeout.try do |duration|
-          nanoseconds = duration.to_nanoseconds
-          raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
-          milliseconds = (nanoseconds + 999_999) // 1_000_000
-          if milliseconds > Int32::MAX
-            raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
-          end
-          milliseconds.to_i32
-        end
+        __CRSQL_TIMEOUT_SETUP__
         if source.is_a?(DB::Transaction)
           @db = source.connection
           @transaction = source
@@ -90,6 +82,22 @@ module CrSQL::RuntimeQueries
         end
       end
 
+      __CRSQL_EXECUTE__
+  CRYSTAL
+
+  POSTGRESQL_TIMEOUT = <<-'CRYSTAL'
+        @statement_timeout_ms = statement_timeout.try do |duration|
+          nanoseconds = duration.to_nanoseconds
+          raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+          milliseconds = (nanoseconds + 999_999) // 1_000_000
+          if milliseconds > Int32::MAX
+            raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
+          end
+          milliseconds.to_i32
+        end
+  CRYSTAL
+
+  POSTGRESQL_EXECUTE = <<-'CRYSTAL'
       private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
         timeout = @statement_timeout_ms
         return yield @db unless timeout || transactional
@@ -124,6 +132,32 @@ module CrSQL::RuntimeQueries
         # crystal-db consumes this control signal; retain the query's behavior.
         raise DB::Rollback.new
       end
+  CRYSTAL
+
+  MYSQL_TIMEOUT = <<-'CRYSTAL'
+        raise ArgumentError.new("statement_timeout is not supported with MySQL") unless statement_timeout.nil?
+        @statement_timeout_ms = nil
+  CRYSTAL
+
+  MYSQL_EXECUTE = <<-'CRYSTAL'
+      # crystal-mysql reads BINARY/VARBINARY as String and BLOB as Bytes.
+      # Normalize the binary values without interpreting their encoding.
+      private def __crsql_mysql_bytes(value) : Bytes?
+        case value
+        when Nil then nil
+        when Bytes then value
+        when String then value.to_slice
+        else
+          raise DB::Error.new("Expected a MySQL binary value")
+        end
+      end
+
+      private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
+        yield @db
+      end
 
   CRYSTAL
+
+  SETUP       = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
+  MYSQL_SETUP = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", MYSQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_EXECUTE + "\n\n")
 end

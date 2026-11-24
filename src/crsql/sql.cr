@@ -12,7 +12,7 @@ module CrSQL
       end
     end
 
-    def self.tokens(text : String) : Array(Token)
+    def self.tokens(text : String, *, mysql : Bool = false) : Array(Token)
       tokens = [] of Token
       index = 0
       while index < text.bytesize
@@ -20,7 +20,9 @@ module CrSQL
         byte = text.byte_at(index)
         if byte.chr.ascii_whitespace?
           index += 1
-        elsif byte == 45 && index + 1 < text.bytesize && text.byte_at(index + 1) == 45
+        elsif mysql && byte == 35
+          index = text.byte_index('\n', index) || text.bytesize
+        elsif byte == 45 && index + 1 < text.bytesize && text.byte_at(index + 1) == 45 && (!mysql || index + 2 == text.bytesize || text.byte_at(index + 2).chr.ascii_whitespace?)
           index = text.byte_index('\n', index) || text.bytesize
         elsif byte == 47 && index + 1 < text.bytesize && text.byte_at(index + 1) == 42
           depth = 1
@@ -37,9 +39,9 @@ module CrSQL
             end
           end
           raise Error.new("Unterminated SQL comment") unless depth == 0
-        elsif byte == 39 || byte == 34
+        elsif byte == 39 || byte == 34 || (mysql && byte == 96)
           quote = byte
-          escaped = quote == 39 && start > 0 && {'e', 'E'}.includes?(text.byte_at(start - 1).chr)
+          escaped = (mysql && quote != 96) || (quote == 39 && start > 0 && {'e', 'E'}.includes?(text.byte_at(start - 1).chr))
           index += 1
           closed = false
           while index < text.bytesize
@@ -58,7 +60,7 @@ module CrSQL
           end
           raise Error.new("Unterminated SQL quoted value") unless closed
           tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
-        elsif byte == 36 && (match = /\A\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/.match(text.byte_slice(index)))
+        elsif !mysql && byte == 36 && (match = /\A\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/.match(text.byte_slice(index)))
           delimiter = match[0]
           finish = text.byte_index(delimiter, index + delimiter.bytesize) || raise Error.new("Unterminated SQL dollar quote")
           index = finish + delimiter.bytesize
