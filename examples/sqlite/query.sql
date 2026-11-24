@@ -93,3 +93,17 @@ ON CONFLICT(id) DO NOTHING;
 
 -- name: RenameAllAuthors :many
 UPDATE authors SET name = sqlc.arg(name) RETURNING id, name, bio;
+
+-- name: AuthorStats :one
+SELECT COUNT(*) AS total, CAST(SUM(id) AS INTEGER) AS sum_id, CAST(AVG(id) AS REAL) AS average_id FROM authors;
+
+-- name: AuthorExpressions :many
+SELECT a.id, COALESCE(a.bio, a.name) AS label,
+  CAST(CASE WHEN a.bio IS NULL THEN NULL ELSE length(a.bio) END AS INTEGER) AS bio_length,
+  CAST(b.bio AS TEXT) AS next_bio
+FROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id;
+
+-- name: AuthorDocumentFields :one
+SELECT id, CAST(json_extract(bio, '$.number') AS INTEGER) AS number_value,
+  CAST(json_extract(bio, '$.text') AS TEXT) AS text_value
+FROM authors WHERE id = sqlc.arg(id);

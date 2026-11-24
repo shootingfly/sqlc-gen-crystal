@@ -104,6 +104,9 @@ sql:
           emit_params_struct: true
           nullable_results:
             GetOptionalAmount: [amount]
+            AuthorStats: [sum_id, average_id]
+            AuthorExpressions: [bio_length, next_bio]
+            AuthorDocumentFields: [number_value, text_value]
           # This example intentionally accepts the driver's floating-point decimal values.
           overrides:
             - column: type_values.amount
@@ -119,6 +122,9 @@ sql:
           emit_params_struct: true
           nullable_results:
             GetOptionalAmount: [amount]
+            AuthorStats: [sum_id, average_id]
+            AuthorExpressions: [bio_length, next_bio]
+            AuthorDocumentFields: [number_value, text_value]
           overrides:
             - column: type_values.amount
               crystal_type: Float64
@@ -139,6 +145,9 @@ sql:
           sqlite_time_precision: nanoseconds
           nullable_results:
             GetOptionalText: [value]
+            AuthorStats: [sum_id, average_id]
+            AuthorExpressions: [bio_length, next_bio]
+            AuthorDocumentFields: [number_value, text_value]
             GetAuthorWithOptionalTypes: [value]
       - plugin: crystal
         out: examples/sqlite/generated/alternate
@@ -149,6 +158,9 @@ sql:
           sqlite_time_precision: nanoseconds
           nullable_results:
             GetOptionalText: [value]
+            AuthorStats: [sum_id, average_id]
+            AuthorExpressions: [bio_length, next_bio]
+            AuthorDocumentFields: [number_value, text_value]
             GetAuthorWithOptionalTypes: [value]
   - engine: sqlite
     schema: examples/sqlite/modern/schema.sql

@@ -122,3 +122,17 @@ ON DUPLICATE KEY UPDATE name = sqlc.arg(updated_name);
 
 -- name: IgnoreAuthor :execresult
 INSERT IGNORE INTO authors (id, name) VALUES (sqlc.arg(id), sqlc.arg(name));
+
+-- name: AuthorStats :one
+SELECT COUNT(*) AS total, CAST(SUM(id) AS SIGNED) AS sum_id, CAST(AVG(id) AS DOUBLE) AS average_id FROM authors;
+
+-- name: AuthorExpressions :many
+SELECT a.id, COALESCE(a.bio, a.name) AS label,
+  CAST(CASE WHEN a.bio IS NULL THEN NULL ELSE CHAR_LENGTH(a.bio) END AS SIGNED) AS bio_length,
+  CAST(b.bio AS CHAR) AS next_bio
+FROM authors a LEFT JOIN authors b ON b.id = a.id + 1 ORDER BY a.id;
+
+-- name: AuthorDocumentFields :one
+SELECT id, CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.number')) AS SIGNED) AS number_value,
+  CAST(JSON_UNQUOTE(JSON_EXTRACT(bio, '$.text')) AS CHAR) AS text_value
+FROM authors WHERE id = sqlc.arg(id);
