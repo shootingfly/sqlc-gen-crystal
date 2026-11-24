@@ -45,8 +45,33 @@ class SQLite3::ResultSet
   end
 end
 
+{% unless SQLite3.has_constant?(:CRSQLPreparedQueries) %}
+  # The convenience helper owns its statements; prepared(sql) below leaves an
+  # explicit handle caller-owned. Pool statements also use this helper.
+  struct SQLite3::CRSQLPreparedQueries
+    include DB::QueryMethods(SQLite3::Statement)
+
+    def initialize(@connection : SQLite3::Connection)
+    end
+
+    def build(query) : SQLite3::Statement
+      statement = @connection.fetch_or_build_prepared_statement(query).as(SQLite3::Statement)
+      statement.auto_close = true unless @connection.prepared_statements_cache?
+      statement
+    end
+  end
+{% end %}
+
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
+
+  def prepared
+    SQLite3::CRSQLPreparedQueries.new(self)
+  end
+
+  def prepared(query) : SQLite3::Statement
+    fetch_or_build_prepared_statement(query).as(SQLite3::Statement)
+  end
 
   def __crsql_aborted_transaction? : Bool
     @transaction && LibSQLite3.crsql_get_autocommit(self) != 0
@@ -106,7 +131,9 @@ class SQLite3::Statement
 
   def release_connection
     # A rejected reentrant call does not own the outer cursor's connection.
-    super unless @__crsql_busy
+    return if @__crsql_busy
+    close if @auto_close
+    super
   end
 
   protected def perform_exec(args : Enumerable) : DB::ExecResult
