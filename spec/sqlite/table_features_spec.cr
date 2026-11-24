@@ -1,12 +1,12 @@
 require "./spec_helper"
 require "../../examples/sqlite/generated/modern/queries"
 
-private def sqlite_strict_available?
+def sqlite_strict_available?
   parts = String.new(LibSQLite3.libversion).split('.').map(&.to_i)
   parts[0] > 3 || (parts[0] == 3 && parts[1] >= 37)
 end
 
-private def with_sqlite_modern(&)
+def with_sqlite_modern(&)
   DB.open("sqlite3::memory:?max_pool_size=1") do |db|
     File.read(File.expand_path("../../examples/sqlite/modern/schema.sql", __DIR__)).split(';').each do |sql|
       next if sql.strip.empty? || (sql.strip.ends_with?("STRICT") && !sqlite_strict_available?)

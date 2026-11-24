@@ -23,3 +23,16 @@ SELECT * FROM generated_values WHERE id = sqlc.arg(id);
 -- name: UpdateGeneratedValue :one
 UPDATE generated_values SET quantity = sqlc.arg(quantity)
 WHERE id = sqlc.arg(id) RETURNING *;
+
+-- name: InsertDynamicValue :one
+INSERT INTO dynamic_values (id, value, optional_value)
+VALUES (sqlc.arg(id), sqlc.arg(value), sqlc.narg(optional_value)) RETURNING *;
+
+-- name: GetDynamicValue :one
+SELECT * FROM dynamic_values WHERE id = sqlc.arg(id);
+
+-- name: SetDynamicOptionalValue :execrows
+UPDATE dynamic_values SET optional_value = sqlc.narg(value) WHERE id = sqlc.arg(id);
+
+-- name: DynamicValuesByValues :many
+SELECT id, value FROM dynamic_values WHERE value IN (sqlc.slice('values')) ORDER BY id;

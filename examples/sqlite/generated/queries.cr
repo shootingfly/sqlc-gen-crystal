@@ -3,6 +3,14 @@ require "db"
 require "sqlite3"
 require "log"
 
+{% unless SQLite3.has_constant?(:DynamicValue) %}
+  module SQLite3
+    # SQLite's actual non-null storage classes; selection is explicit through
+    # overrides, not an implicit fallback for unknown declarations.
+    alias DynamicValue = Int64 | Float64 | String | Bytes
+  end
+{% end %}
+
 {% unless LibSQLite3.has_constant?(:CRSQL_PROGRESS_BINDING) %}
   lib LibSQLite3
     CRSQL_PROGRESS_BINDING = 1
@@ -134,6 +142,14 @@ end
 
 class SQLite3::Statement
   @__crsql_busy : Bool = false
+
+  private def bind_arg(index, value : Bytes)
+    # sqlite3_bind_blob treats a null pointer as SQL NULL even at length zero.
+    # Keep a non-null backing byte alive while binding an empty binary value.
+    backing = value.empty? ? Bytes.new(1) : value
+    track_arg_ref(backing)
+    check LibSQLite3.bind_blob(self, index, backing, value.size, nil)
+  end
 
   protected def around_query_or_exec(args : Enumerable, &)
     raise DB::Error.new("SQLite prepared statement is closed") if closed?

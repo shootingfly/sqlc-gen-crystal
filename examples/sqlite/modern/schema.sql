@@ -7,6 +7,12 @@ CREATE TABLE strict_values (
   optional_label TEXT
 ) STRICT;
 
+CREATE TABLE dynamic_values (
+  id INTEGER NOT NULL PRIMARY KEY,
+  value ANY NOT NULL,
+  optional_value ANY
+) STRICT;
+
 CREATE TABLE keyed_values (
   namespace TEXT NOT NULL,
   key TEXT NOT NULL,
