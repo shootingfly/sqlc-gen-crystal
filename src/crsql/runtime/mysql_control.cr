@@ -7,6 +7,16 @@ class MySql::Connection::PacketError
 end
 
 class MySql::Connection
+  # A discarded transport cannot perform a rollback. Let crystal-db close the
+  # logical transaction without replacing the original cancellation failure.
+  def perform_rollback_transaction
+    unprepared.exec("ROLLBACK") unless closed?
+  end
+
+  def perform_rollback_savepoint(name)
+    unprepared.exec("ROLLBACK TO #{name}") unless closed?
+  end
+
   def handle_err_packet(packet)
     code = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
     packet.skip(6)

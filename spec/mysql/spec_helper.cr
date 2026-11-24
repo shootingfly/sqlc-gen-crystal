@@ -16,3 +16,37 @@ def with_mysql(&)
     end
   end
 end
+
+# Wait until the server is executing SLEEP, rather than relying on client timing.
+def mysql_cancel_when_running(token, id)
+  ready = Channel(Exception?).new(1)
+  done = Channel(Bool | Exception).new(1)
+  spawn do
+    started = false
+    result : Bool | Exception = false
+    begin
+      DB.open(ENV["MYSQL_DATABASE_URL"]) do |monitor|
+        started = true
+        ready.send(nil)
+        200.times do
+          state = monitor.query_one?("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID = ?", id, as: String)
+          if state && state.downcase.includes?("sleep")
+            token.cancel
+            result = true
+            break
+          end
+          sleep 5.milliseconds
+        end
+      end
+    rescue error
+      ready.send(error) unless started
+      result = error
+    ensure
+      done.send(result)
+    end
+  end
+  if error = ready.receive
+    raise error
+  end
+  done
+end

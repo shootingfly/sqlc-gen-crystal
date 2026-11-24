@@ -19,6 +19,8 @@ end
 class MySql::Connection
   @__crsql_mysql_options : Options? = nil
   @__crsql_connection_id : UInt32 = 0_u32
+  @__crsql_transport : Socket? = nil
+  getter __crsql_control_timeout : Time::Span = 5.seconds
 
   def __crsql_connection_id : UInt32
     @__crsql_connection_id
@@ -26,7 +28,36 @@ class MySql::Connection
 
   def __crsql_new_control_connection : MySql::Connection
     mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
-    MySql::Connection.new(@options, mysql_options, crsql_auth: true)
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true, crsql_control_timeout: __crsql_control_timeout, crsql_control_connection: true)
+  end
+
+  # Close the raw transport first: graceful protocol/TLS shutdown may itself
+  # block when the control path is broken. Then discard the pool resource.
+  def __crsql_abort : Nil
+    @__crsql_transport.try(&.close)
+    close
+  end
+
+  def __crsql_with_control_deadline(&block : -> U) : U forall U
+    transport = @__crsql_transport || raise DB::Error.new("Missing MySQL control transport")
+    finished = Channel(Nil).new(1)
+    expired = Atomic(Int32).new(0)
+    spawn do
+      select
+      when finished.receive
+      when timeout(__crsql_control_timeout)
+        expired.set(1)
+        transport.close
+      end
+    end
+    begin
+      yield
+    rescue error
+      raise IO::TimeoutError.new("MySQL cancellation control deadline exceeded", cause: error) if expired.get != 0
+      raise error
+    ensure
+      finished.send(nil)
+    end
   end
 
   def __crsql_require_utc : Nil
@@ -38,89 +69,110 @@ class MySql::Connection
 
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
-  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool)
+  def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool, crsql_control_timeout : Time::Span = 5.seconds, crsql_control_connection : Bool = false)
     super(options)
+    @__crsql_control_timeout = crsql_control_timeout
     @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
-    @socket = case transport.scheme
-              when "tcp"  then TCPSocket.new(hostname.not_nil!, transport.port)
-              when "unix" then UNIXSocket.new(transport.path)
-              else             raise ArgumentError.new("Unsupported MySQL transport")
-              end
+    limit = crsql_control_connection ? __crsql_control_timeout : nil
+    raw = case transport.scheme
+          when "tcp"
+            seconds = limit.try(&.total_seconds)
+            TCPSocket.new(hostname.not_nil!, transport.port, dns_timeout: seconds, connect_timeout: seconds)
+          when "unix"
+            socket = Socket.unix
+            begin
+              socket.connect(Socket::UNIXAddress.new(transport.path), timeout: limit)
+            rescue error
+              socket.close
+              raise error
+            end
+            socket
+          else
+            raise ArgumentError.new("Unsupported MySQL transport")
+          end
+    @__crsql_transport = raw
+    raw.read_timeout = limit
+    raw.write_timeout = limit
+    @socket = raw
     begin
-      nonce, plugin, capabilities, version, connection_id = read_packet do |packet|
-        protocol = packet.read_byte!
-        handle_err_packet(packet) if protocol == 255
-        raise PacketError.new("Unsupported MySQL handshake wire_version") unless protocol == 10
-        wire_version = packet.read_string
-        wire_id = packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
-        wire_nonce = Bytes.new(20)
-        packet.read_fully(wire_nonce[0, 8])
-        packet.read_byte!
-        lower = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_u32
-        packet.read_byte! # server charset; use the explicitly configured charset below
-        packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
-        upper = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_u32
-        length = packet.read_byte!.to_i
-        packet.skip(10)
-        tail = Bytes.new(Math.max(13, length - 8))
-        packet.read_fully(tail)
-        wire_nonce[8, 12].copy_from(tail[0, 12])
-        wire_capabilities = lower | (upper << 16)
-        wire_plugin = wire_capabilities.bits_set?(0x0008_0000_u32) ? packet.read_string : "mysql_native_password"
-        {wire_nonce, wire_plugin, wire_capabilities, wire_version, wire_id}
+      if crsql_control_connection
+        __crsql_with_control_deadline { __crsql_authenticate(mysql_options, hostname, transport.scheme == "unix") }
+      else
+        __crsql_authenticate(mysql_options, hostname, transport.scheme == "unix")
       end
-      @server_version = version
-      @__crsql_connection_id = connection_id
-      flags = 0x0008_a205_u32 & capabilities
-      unless flags.bits_set?(0x0008_0200_u32)
-        raise PacketError.new("MySQL server must support protocol 4.1 and plugin authentication")
-      end
-      flags |= 0x0000_0008_u32 if mysql_options.initial_catalog
-      charset = Collations.id_for_collation(mysql_options.charset).to_u8
-      ssl = mysql_options.ssl_options
-      secure = transport.scheme == "unix"
-      encrypted = ssl.mode != SSLMode::Disabled && !(secure && ssl.mode == SSLMode::Preferred)
-      sequence = 1
-      if encrypted
-        raise PacketError.new("MySQL server does not support encrypted connections") unless capabilities.bits_set?(0x0800_u32)
-        flags |= 0x0800_u32
-        write_packet(sequence) { |packet| __crsql_auth_header(packet, flags, charset) }
-        verification_hostname = ssl.mode == SSLMode::VerifyCA ? nil : hostname
-        if ssl.mode == SSLMode::VerifyIdentity && verification_hostname.nil?
-          raise ArgumentError.new("verify_identity requires a MySQL hostname")
-        end
-        @socket = OpenSSL::SSL::Socket::Client.new(@socket, context: ssl.build_context, sync_close: true, hostname: verification_hostname)
-        secure = true
-        sequence += 1
-      end
-      password = mysql_options.password || ""
-      response = __crsql_auth_response(plugin, password, nonce)
-      write_packet(sequence) do |packet|
-        __crsql_auth_header(packet, flags, charset)
-        packet << (mysql_options.username || "")
-        packet.write_byte(0_u8)
-        packet.write_byte(response.size.to_u8)
-        packet.write(response)
-        if database = mysql_options.initial_catalog
-          packet << database
-          packet.write_byte(0_u8)
-        end
-        packet << plugin
-        packet.write_byte(0_u8)
-      end
-      __crsql_finish_auth(plugin, password, nonce, secure)
-      # The driver interprets binary calendar fields as UTC. TIMESTAMP must use
-      # the same session zone or the server silently shifts the stored instant.
-      unprepared.exec("SET SESSION time_zone = '+00:00'")
     rescue error
-      begin
-        @socket.close
-      rescue
-      end
+      @__crsql_transport.try(&.close)
       raise error
     end
+  end
+
+  private def __crsql_authenticate(mysql_options, hostname, secure)
+    nonce, plugin, capabilities, version, connection_id = read_packet do |packet|
+      protocol = packet.read_byte!
+      handle_err_packet(packet) if protocol == 255
+      raise PacketError.new("Unsupported MySQL handshake wire_version") unless protocol == 10
+      wire_version = packet.read_string
+      wire_id = packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+      wire_nonce = Bytes.new(20)
+      packet.read_fully(wire_nonce[0, 8])
+      packet.read_byte!
+      lower = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_u32
+      packet.read_byte! # server charset; use the explicitly configured charset below
+      packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
+      upper = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_u32
+      length = packet.read_byte!.to_i
+      packet.skip(10)
+      tail = Bytes.new(Math.max(13, length - 8))
+      packet.read_fully(tail)
+      wire_nonce[8, 12].copy_from(tail[0, 12])
+      wire_capabilities = lower | (upper << 16)
+      wire_plugin = wire_capabilities.bits_set?(0x0008_0000_u32) ? packet.read_string : "mysql_native_password"
+      {wire_nonce, wire_plugin, wire_capabilities, wire_version, wire_id}
+    end
+    @server_version = version
+    @__crsql_connection_id = connection_id
+    flags = 0x0008_a205_u32 & capabilities
+    unless flags.bits_set?(0x0008_0200_u32)
+      raise PacketError.new("MySQL server must support protocol 4.1 and plugin authentication")
+    end
+    flags |= 0x0000_0008_u32 if mysql_options.initial_catalog
+    charset = Collations.id_for_collation(mysql_options.charset).to_u8
+    ssl = mysql_options.ssl_options
+    encrypted = ssl.mode != SSLMode::Disabled && !(secure && ssl.mode == SSLMode::Preferred)
+    sequence = 1
+    if encrypted
+      raise PacketError.new("MySQL server does not support encrypted connections") unless capabilities.bits_set?(0x0800_u32)
+      flags |= 0x0800_u32
+      write_packet(sequence) { |packet| __crsql_auth_header(packet, flags, charset) }
+      verification_hostname = ssl.mode == SSLMode::VerifyCA ? nil : hostname
+      if ssl.mode == SSLMode::VerifyIdentity && verification_hostname.nil?
+        raise ArgumentError.new("verify_identity requires a MySQL hostname")
+      end
+      @socket = OpenSSL::SSL::Socket::Client.new(@socket, context: ssl.build_context, sync_close: true, hostname: verification_hostname)
+      secure = true
+      sequence += 1
+    end
+    password = mysql_options.password || ""
+    response = __crsql_auth_response(plugin, password, nonce)
+    write_packet(sequence) do |packet|
+      __crsql_auth_header(packet, flags, charset)
+      packet << (mysql_options.username || "")
+      packet.write_byte(0_u8)
+      packet.write_byte(response.size.to_u8)
+      packet.write(response)
+      if database = mysql_options.initial_catalog
+        packet << database
+        packet.write_byte(0_u8)
+      end
+      packet << plugin
+      packet.write_byte(0_u8)
+    end
+    __crsql_finish_auth(plugin, password, nonce, secure)
+    # The driver interprets binary calendar fields as UTC. TIMESTAMP must use
+    # the same session zone or the server silently shifts the stored instant.
+    unprepared.exec("SET SESSION time_zone = '+00:00'")
   end
 
   private def __crsql_auth_header(packet, flags, charset)
@@ -187,8 +239,22 @@ class MySql::Connection
 end
 
 class MySql::Driver::ConnectionBuilder
+  def initialize(@options : DB::Connection::Options, @mysql_options : MySql::Connection::Options, @__crsql_control_timeout : Time::Span = 5.seconds)
+  end
+
   def build : DB::Connection
-    MySql::Connection.new(@options, @mysql_options, crsql_auth: true)
+    MySql::Connection.new(@options, @mysql_options, crsql_auth: true, crsql_control_timeout: @__crsql_control_timeout)
+  end
+end
+
+class MySql::Driver
+  def connection_builder(uri : URI) : DB::ConnectionBuilder
+    params = HTTP::Params.parse(uri.query || "")
+    seconds = params.fetch("crsql_control_timeout", "5").to_f64?
+    unless seconds && seconds.finite? && 0 < seconds <= 3600
+      raise ArgumentError.new("crsql_control_timeout must be greater than zero and at most 3600 seconds")
+    end
+    ConnectionBuilder.new(connection_options(params), MySql::Connection::Options.from_uri(uri), seconds.seconds)
   end
 end
 
@@ -348,6 +414,16 @@ class MySql::Connection::PacketError
 end
 
 class MySql::Connection
+  # A discarded transport cannot perform a rollback. Let crystal-db close the
+  # logical transaction without replacing the original cancellation failure.
+  def perform_rollback_transaction
+    unprepared.exec("ROLLBACK") unless closed?
+  end
+
+  def perform_rollback_savepoint(name)
+    unprepared.exec("ROLLBACK TO #{name}") unless closed?
+  end
+
   def handle_err_packet(packet)
     code = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
     packet.skip(6)
@@ -423,6 +499,9 @@ module Example::MySQLStore
     end
   end
 
+  class QueryCancellationError < DB::Error
+  end
+
   private class MySQLQueryControl
     def self.run(connection : MySql::Connection, timeout : Int32?, token : CancellationToken?, read_only : Bool, &block : MySql::Connection -> U) : U forall U
       raise QueryCancelled.new if token.try(&.cancelled?)
@@ -434,6 +513,7 @@ module Example::MySQLStore
       attempted = Atomic(Int32).new(0)
       completed : Channel(Exception?)? = nil
       failure : Exception? = nil
+      control_failure : Exception? = nil
       begin
         if timeout
           previous = connection.query_one("SELECT @@session.max_execution_time", as: Int64)
@@ -441,24 +521,30 @@ module Example::MySQLStore
           connection.exec("SET SESSION max_execution_time = ?", timeout)
         end
         if token
-          control = connection.__crsql_new_control_connection
+          begin
+            control = connection.__crsql_new_control_connection
+          rescue error
+            raise QueryCancellationError.new("Could not establish MySQL cancellation control connection", cause: error)
+          end
           controller = control
           id = connection.__crsql_connection_id
           completed = result = Channel(Exception?).new(1)
           spawn do
-            error : Exception? = nil
+            watcher_error : Exception? = nil
             begin
               while finished.get == 0
                 if token.cancelled?
                   attempted.set(1)
-                  controller.unprepared.exec("KILL QUERY #{id}")
+                  controller.__crsql_with_control_deadline { controller.unprepared.exec("KILL QUERY #{id}") }
                 end
                 sleep 1.millisecond
               end
             rescue caught
-              error = caught
+              watcher_error = caught
+              control_failure = caught
+              connection.__crsql_abort if finished.get == 0
             ensure
-              result.send(error)
+              result.send(watcher_error)
             end
           end
         end
@@ -471,16 +557,33 @@ module Example::MySQLStore
         raise QueryTimeout.new if error.code == 3024
         raise QueryCancelled.new if error.code == 1317 && token.try(&.cancelled?)
         raise error
+      rescue error : DB::ConnectionLost | IO::Error
+        if cause = control_failure
+          failure = QueryCancellationError.new("MySQL cancellation control failed; target connection was discarded", cause: cause)
+        else
+          failure = error
+        end
+        raise failure.not_nil!
       rescue error
         failure = error
         raise error
       ensure
         finished.set(1)
-        controller_error = completed.try(&.receive)
+        controller_error : Exception? = nil
+        if completion = completed
+          select
+          when completed_error = completion.receive
+            controller_error = completed_error
+          when timeout(connection.__crsql_control_timeout)
+            controller_error = IO::TimeoutError.new("MySQL cancellation cleanup deadline exceeded")
+            control.try(&.__crsql_abort)
+            connection.__crsql_abort
+          end
+        end
         expired = false
         begin
           control.try(&.close)
-          if previous
+          if previous && !connection.closed?
             after = connection.query_one("SHOW SESSION STATUS LIKE 'Max_execution_time_exceeded'") { |rs| rs.read(String); rs.read(String).to_u64 }
             expired = before_timeouts != after
             connection.exec("SET SESSION max_execution_time = ?", previous)
@@ -493,7 +596,9 @@ module Example::MySQLStore
           raise cleanup_error if failure.nil?
         end
         raise QueryTimeout.new if expired && failure.nil?
-        raise controller_error if controller_error && failure.nil?
+        if controller_error && failure.nil?
+          raise QueryCancellationError.new("MySQL cancellation control failed; operation outcome may be unknown", cause: controller_error)
+        end
       end
     end
   end

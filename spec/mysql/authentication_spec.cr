@@ -69,6 +69,23 @@ describe "MySQL plugin authentication" do
     end
   end
 
+  it "preserves the primary connection when the server rejects an extra control connection" do
+    with_modern_mysql_user do |uri|
+      DB.open(ENV["MYSQL_AUTH_ADMIN_URL"]? || ENV["MYSQL_DATABASE_URL"]) do |admin|
+        admin.unprepared.exec("ALTER USER '#{uri.user}'@'%' WITH MAX_USER_CONNECTIONS 1")
+      end
+      Example::MySQLStore.open(uri.to_s) do |queries|
+        token = Example::MySQLStore::CancellationToken.new
+        error = expect_raises(Example::MySQLStore::QueryCancellationError, /establish/) do
+          queries.with_timeout(100.milliseconds).with_cancellation(token).list_authors
+        end
+        error.cause.should be_a(MySql::Connection::PacketError)
+        queries.read_execution_timeout.value.should eq(0)
+        queries.list_authors.should be_empty
+      end
+    end
+  end
+
   it "never sends a full authentication password over unencrypted TCP" do
     with_modern_mysql_user do |uri|
       params = uri.query_params

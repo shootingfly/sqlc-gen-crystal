@@ -1,39 +1,5 @@
 require "./spec_helper"
 
-# Wait until the server is executing SLEEP, rather than relying on client timing.
-private def mysql_cancel_when_running(token, id)
-  ready = Channel(Exception?).new(1)
-  done = Channel(Bool | Exception).new(1)
-  spawn do
-    started = false
-    result : Bool | Exception = false
-    begin
-      DB.open(ENV["MYSQL_DATABASE_URL"]) do |monitor|
-        started = true
-        ready.send(nil)
-        200.times do
-          state = monitor.query_one?("SELECT STATE FROM information_schema.PROCESSLIST WHERE ID = ?", id, as: String)
-          if state && state.downcase.includes?("sleep")
-            token.cancel
-            result = true
-            break
-          end
-          sleep 5.milliseconds
-        end
-      end
-    rescue error
-      ready.send(error) unless started
-      result = error
-    ensure
-      done.send(result)
-    end
-  end
-  if error = ready.receive
-    raise error
-  end
-  done
-end
-
 describe "MySQL execution control" do
   it "reports native read deadlines and restores the session limit on success and failure" do
     with_mysql do |queries, tx|
