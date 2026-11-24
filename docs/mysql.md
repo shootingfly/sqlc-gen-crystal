@@ -177,9 +177,30 @@ options:
 
 原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）通过驱动的长度编码文本读取，生成器在边界转换为 `JSON::Any`，支持对象、数组、标量及文档空值。数据库空值和文档中的空值会保留区别。需要保留超出 `JSON::Any` 数值能力的原始文本时，可显式配置 `db_type: json`、`crystal_type: String`，不经过文档解析。
 
-默认插入返回类型保留 `Int64`；完整无符号编号使用下节的显式配置。空间类型默认仍明确报错，可按下节使用显式覆盖。日期零值仍不在支持范围内。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
+默认插入返回类型保留 `Int64`；完整无符号编号使用下节的显式配置。空间类型默认仍明确报错，可按下节使用显式覆盖。日期零值仅在显式文本覆盖下支持。生成代码修正了驱动负时间的二进制编码，`TIME` 支持正负 `838:59:59.999999` 的范围，超出范围在发送前报错。`TIME`、`DATETIME(6)` 保留微秒，低于微秒的部分向零截断；传入带时区的 `Time` 会按驱动约定转换为统一世界时。列声明的小数位数仍会限制数据库实际保存的精度。
 
 MySQL `enum` 和 `set` 都使用字符串；sqlc 会把两者放入同一个枚举目录，生成器不将其转换成只能表示单个值的 Crystal 枚举。
+
+## 显式日期文本覆盖
+
+日期零值、部分零日期或需要保留原始日历字段的应用，可显式将 `date`、`datetime`、`timestamp` 覆盖为文本：
+
+```yaml
+overrides:
+  - db_type: date
+    crystal_type: String
+    db_read_type: String
+  - db_type: datetime
+    crystal_type: String
+    db_read_type: String
+  - db_type: timestamp
+    crystal_type: String
+    db_read_type: String
+```
+
+这条显式路径直接读取日期字段，不构造 `Time`，能保留 `0000-00-00`、部分零日期、数据库空值与微秒。日期返回 `YYYY-MM-DD`，二进制结果的日期时间返回固定六位小数；绑定使用字符串，格式是否合法、是否允许零日期仍由服务器模式决定。生成器不会修改服务器模式、把零日期替换成空值或其他日期，也不改变默认 `Time` 映射。原有会话时区检查继续生效。
+
+可改用列级覆盖缩小影响范围。见 [日历文本示例](../examples/mysql/calendar)、[实库验证](../spec/mysql/calendar_text_spec.cr) 和 [MySQL 日期规则](https://dev.mysql.com/doc/refman/8.4/en/datetime.html)。
 
 ## 显式空间类型覆盖
 

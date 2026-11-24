@@ -190,3 +190,22 @@ sql:
               crystal_type: MySql::GeometryValue
               db_read_type: Bytes
               converter: MySql::GeometryValue
+  - engine: mysql
+    schema: examples/mysql/calendar/schema.sql
+    queries: examples/mysql/calendar/query.sql
+    codegen:
+      - plugin: crystal
+        out: examples/mysql/generated/calendar
+        options:
+          module: Example::MySQLCalendarStore
+          emit_params_struct: true
+          overrides:
+            - db_type: date
+              crystal_type: String
+              db_read_type: String
+            - db_type: datetime
+              crystal_type: String
+              db_read_type: String
+            - db_type: timestamp
+              crystal_type: String
+              db_read_type: String
