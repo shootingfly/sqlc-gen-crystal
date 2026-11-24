@@ -155,6 +155,29 @@ module Example::SQLiteStore
     end
   end
 
+  struct GetOptionalTextRow
+    getter id : Int64
+    getter value : String?
+
+    def initialize(@id : Int64, @value : String?)
+    end
+  end
+
+  struct GetOptionalTextParams
+    getter id : Int64
+
+    def initialize(@id : Int64)
+    end
+  end
+
+  struct GetAuthorWithOptionalTypesRow
+    getter id : Int64
+    getter value : String?
+
+    def initialize(@id : Int64, @value : String?)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -758,6 +781,65 @@ module Example::SQLiteStore
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
             yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
+          end
+          nil
+        end
+      end
+    end
+
+    GET_OPTIONAL_TEXT_SQL = "SELECT id, CAST(optional_value AS TEXT) AS value FROM type_values WHERE id = ?1"
+
+    # Source: "query.sql"
+    def get_optional_text(params : GetOptionalTextParams) : GetOptionalTextRow
+      self.get_optional_text(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_optional_text?(params : GetOptionalTextParams) : GetOptionalTextRow?
+      self.get_optional_text?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_optional_text(*, id : Int64) : GetOptionalTextRow
+      __crsql_observe("GetOptionalText") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_OPTIONAL_TEXT_SQL, id) do |__sqlc_rs|
+            GetOptionalTextRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_optional_text?(*, id : Int64) : GetOptionalTextRow?
+      __crsql_observe("GetOptionalText") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_OPTIONAL_TEXT_SQL, id) do |__sqlc_rs|
+            GetOptionalTextRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    GET_AUTHOR_WITH_OPTIONAL_TYPES_SQL = "SELECT a.id, CAST(t.optional_value AS TEXT) AS value\nFROM authors a LEFT JOIN type_values t ON t.id = a.id ORDER BY a.id"
+
+    # Source: "query.sql"
+    def get_author_with_optional_types : Array(GetAuthorWithOptionalTypesRow)
+      __crsql_observe("GetAuthorWithOptionalTypes") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(GET_AUTHOR_WITH_OPTIONAL_TYPES_SQL) do |__sqlc_rs|
+            GetAuthorWithOptionalTypesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_author_with_optional_types(&) : Nil
+      __crsql_observe("GetAuthorWithOptionalTypes") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(GET_AUTHOR_WITH_OPTIONAL_TYPES_SQL) do |__sqlc_rs|
+            yield GetAuthorWithOptionalTypesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
           end
           nil
         end

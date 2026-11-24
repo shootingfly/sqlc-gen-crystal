@@ -80,6 +80,10 @@ describe Example::SQLiteStore::Queries do
       row.day.should eq("2026-11-24")
       row.moment.should eq(Time.utc(2026, 11, 24, 12, 30, 15, nanosecond: 123_000_000))
       row.optional_value.should be_nil
+      queries.get_optional_text(id: 1_i64).value.should be_nil
+      queries.create_author(name: "present", bio: nil)
+      queries.create_author(name: "missing", bio: nil)
+      queries.get_author_with_optional_types.map(&.value).should eq([nil, nil])
     end
   end
 

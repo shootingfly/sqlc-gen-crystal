@@ -214,7 +214,7 @@ plugins:
 
 这里的 `format: json` 使用 JSON（JavaScript Object Notation，JavaScript 对象表示法）交换插件消息。完整配置见 [sqlc.yaml](sqlc.yaml)。更新已有配置的插件命令为 `crsql` 后，重新生成代码。
 
-插件选项包括 `module`、`emit_table_models`、`emit_params_struct`、`emit_sql_as_comment`、`requires`、`overrides` 和 `rename`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
+插件选项包括 `module`、`emit_table_models`、`emit_params_struct`、`emit_sql_as_comment`、`requires`、`overrides`、`rename` 和 `nullable_results`。`module` 未设置时沿用底层默认值 `DBQueries`；`init` 显式设置为 `App::Store`。已有连接池的 `Queries.new(db)` 和 `with_transaction(tx)` 调用保持可用。
 
 ## 数据库枚举与类型覆盖
 
@@ -340,3 +340,14 @@ DATABASE_URL=postgres://localhost/crsql_test make integration
 生成器核对字段来源、顺序、名称、读取类型、转换器及可空性；部分投影、表达式和外连接导致可空性变化时保留查询专属类型。
 非默认模式的表使用模式名前缀，类型名称冲突会明确报错。方法参数和单行结果的数量检查保持原有行为。
 `sqlc.embed` 始终生成稳定的表记录，不需要开启此选项；开启后，可兼容的完整表结果会与嵌套记录共用同一个类型。
+
+### 显式校正结果可空性
+
+sqlc 对转换表达式或函数的可空推导可能过于严格。可在生成配置中按原始查询名和结果列名声明可空结果：
+
+```yaml
+nullable_results:
+  GetOptionalAmount: [amount]
+```
+
+配置位于 `codegen.options` 下，仅影响返回值，不修改查询参数。列名使用重命名前的结果名称。拼写错误、重复配置或有歧义的列名会在生成时报错。可空性改变后不会复用要求非空字段的表结构。该配置可以放宽读取类型，不能强行将可空结果声明为非空。
