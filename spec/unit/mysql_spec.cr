@@ -52,12 +52,23 @@ describe "MySQL generation" do
 
   it "rejects types the MySQL driver cannot faithfully decode" do
     mapper = CrSQL::TypeMapper.new(engine: "mysql")
-    %w(json bit year geometry).each do |type|
+    %w(geometry).each do |type|
       column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{type.to_json}}}))
       expect_raises(CrSQL::Error, /Unsupported MySQL/) { mapper.map(column) }
     end
     column = CrSQL::Protocol::Column.from_json(%({"type":{"name":"bigint"},"unsigned":true}))
-    expect_raises(CrSQL::Error, /Unsigned MySQL/) { mapper.map(column) }
+    mapper.map(column).should eq("UInt64?")
+  end
+
+  it "maps unsigned widths, JSON, bit values and years" do
+    mapper = CrSQL::TypeMapper.new(engine: "mysql")
+    {"tinyint" => "UInt8", "smallint" => "UInt16", "mediumint" => "UInt32", "int" => "UInt32", "bigint" => "UInt64"}.each do |name, expected|
+      column = CrSQL::Protocol::Column.from_json(%({"type":{"name":#{name.to_json}},"unsigned":true}))
+      mapper.map(column).should eq("#{expected}?")
+    end
+    {"json" => "JSON::Any", "bit" => "UInt64", "year" => "Int32"}.each do |name, expected|
+      mapper.map(CrSQL::Protocol::Column.from_json(%({"type":{"name":#{name.to_json}}}))).should eq("#{expected}?")
+    end
   end
 
   it "keeps MySQL catalog enums as strings, including set combinations" do

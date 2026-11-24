@@ -44,3 +44,19 @@ SELECT id, CAST(amount AS CHAR) AS amount FROM exact_values WHERE id = sqlc.arg(
 
 -- name: GetOptionalAmount :one
 SELECT id, CAST(optional_amount AS CHAR) AS amount FROM type_values WHERE id = sqlc.arg(id);
+
+-- name: InsertNativeValues :exec
+INSERT INTO native_values (id, tiny, small, medium, regular, flags, enabled, year_value, document)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetNativeValues :one
+SELECT * FROM native_values WHERE id = sqlc.arg(id);
+
+-- name: UpdateNativeOptional :exec
+UPDATE native_values SET optional_unsigned = sqlc.narg(value), optional_document = sqlc.narg(document), optional_flags = sqlc.narg(flags), optional_year = sqlc.narg(year_value) WHERE id = sqlc.arg(id);
+
+-- name: NativeValuesByIds :many
+SELECT id FROM native_values WHERE id IN (sqlc.slice('ids')) ORDER BY id;
+
+-- name: CountNativeValues :one
+SELECT COUNT(*) AS total FROM native_values;

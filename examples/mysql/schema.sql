@@ -30,3 +30,19 @@ CREATE TABLE exact_values (
   id bigint NOT NULL PRIMARY KEY,
   amount decimal(30, 12) NOT NULL
 );
+
+CREATE TABLE native_values (
+  id bigint unsigned NOT NULL PRIMARY KEY,
+  tiny tinyint unsigned NOT NULL,
+  small smallint unsigned NOT NULL,
+  medium mediumint unsigned NOT NULL,
+  regular int unsigned NOT NULL,
+  flags bit(64) NOT NULL,
+  enabled bit(1) NOT NULL,
+  year_value year NOT NULL,
+  document json NOT NULL,
+  optional_unsigned bigint unsigned,
+  optional_document json,
+  optional_flags bit(64),
+  optional_year year
+);

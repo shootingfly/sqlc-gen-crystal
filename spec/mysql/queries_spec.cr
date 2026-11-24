@@ -9,6 +9,7 @@ private def with_mysql(&)
       tx.connection.exec("DELETE FROM authors")
       tx.connection.exec("DELETE FROM type_values")
       tx.connection.exec("DELETE FROM exact_values")
+      tx.connection.exec("DELETE FROM native_values")
       yield Example::MySQLStore::Queries.new(tx), tx, db
       tx.rollback
     end
@@ -110,6 +111,52 @@ describe Example::MySQLStore::Queries do
         queries.insert_exact_value(id: id, amount: amount)
         queries.get_exact_value(id: id).amount.should eq(amount)
       end
+    end
+  end
+
+  it "round trips unsigned maxima, JSON and nullable native values" do
+    with_mysql do |queries, tx|
+      id = UInt64::MAX
+      document = JSON.parse(%({"message":"你好","values":[true,null,123],"nested":{"x":1.25}}))
+      queries.insert_native_values(id: id, tiny: UInt8::MAX, small: UInt16::MAX, medium: 16_777_215_u32, regular: UInt32::MAX, flags: UInt64::MAX, enabled: 1_u64, year_value: 2026, document: document)
+      row = queries.get_native_values(id: id)
+      row.id.should eq(id)
+      row.tiny.should eq(UInt8::MAX)
+      row.small.should eq(UInt16::MAX)
+      row.medium.should eq(16_777_215_u32)
+      row.regular.should eq(UInt32::MAX)
+      row.flags.should eq(UInt64::MAX)
+      row.enabled.should eq(1_u64)
+      row.year_value.should eq(2026)
+      row.document.should eq(document)
+      row.optional_unsigned.should be_nil
+      row.optional_document.should be_nil
+      row.optional_flags.should be_nil
+      row.optional_year.should be_nil
+      queries.update_native_optional(id: id, value: id, document: JSON.parse("null"), flags: 0_u64, year_value: 2155)
+      row = queries.get_native_values(id: id)
+      row.optional_unsigned.should eq(id)
+      row.optional_document.should_not be_nil
+      row.optional_document.should eq(JSON.parse("null"))
+      row.optional_flags.should eq(0_u64)
+      row.optional_year.should eq(2155)
+      queries.native_values_by_ids(ids: [0_u64, id]).map(&.id).should eq([id])
+      queries.count_native_values.total.should eq(1_i64)
+      expect_raises(OverflowError) { tx.connection.query_one("SELECT id FROM native_values WHERE id = ?", id, as: Int64) }
+      queries.insert_native_values(id: 0_u64, tiny: 0_u8, small: 0_u16, medium: 0_u32, regular: 0_u32, flags: 0_u64, enabled: 0_u64, year_value: 0, document: JSON.parse("null"))
+      zero = queries.get_native_values(id: 0_u64)
+      zero.tiny.should eq(0_u8)
+      zero.small.should eq(0_u16)
+      zero.medium.should eq(0_u32)
+      zero.regular.should eq(0_u32)
+      zero.flags.should eq(0_u64)
+      zero.enabled.should eq(0_u64)
+      zero.year_value.should eq(0)
+      zero.document.should eq(JSON.parse("null"))
+      queries.native_values_by_ids(ids: [id, 0_u64]).map(&.id).should eq([0_u64, id])
+      queries.count_native_values.total.should eq(2_i64)
+      queries.update_native_optional(id: id, value: nil, document: nil, flags: nil, year_value: nil)
+      queries.get_native_values(id: id).optional_document.should be_nil
     end
   end
 

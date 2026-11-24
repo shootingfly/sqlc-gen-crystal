@@ -168,6 +168,132 @@ class MySql::Driver::ConnectionBuilder
   end
 end
 
+class MySql::ResultSet
+  def read
+    mysql_read do |packet, column|
+      code = column.column_type_code
+      value = if code == 0xf5_u8 # JSON is transmitted as length-encoded UTF-8 text.
+                packet.read_lenenc_string
+              elsif code == 0x0d_u8 # YEAR uses two bytes regardless of the display year.
+                packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
+              elsif code == 0x10_u8
+                bytes = packet.read_blob
+                raise DB::Error.new("MySQL BIT values must fit in 64 bits") if bytes.size > 8
+                bytes.reduce(0_u64) { |value, byte| (value << 8) | byte.to_u64 }
+              elsif column.flags.bits_set?(32_u16)
+                case code
+                when 0x01_u8          then packet.read_bytes(UInt8, IO::ByteFormat::LittleEndian)
+                when 0x02_u8          then packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian)
+                when 0x03_u8, 0x09_u8 then packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+                when 0x08_u8          then packet.read_bytes(UInt64, IO::ByteFormat::LittleEndian)
+                else                       column.column_type.read(packet)
+                end
+              else
+                column.column_type.read(packet)
+              end
+      value.is_a?(Bytes) && column.character_set != 63 ? String.new(value) : value
+    end
+  end
+
+  # Aggregates such as COUNT can be reported as signed by the compiler while
+  # the server marks their binary result unsigned. Keep the range check.
+  def read(type : Int64.class) : Int64
+    value = read
+    raise DB::Error.new("Expected a MySQL integer") unless value.is_a?(Int)
+    value.to_i64
+  end
+
+  def read(type : Int64?.class) : Int64?
+    value = read
+    return nil if value.nil?
+    raise DB::Error.new("Expected a MySQL integer") unless value.is_a?(Int)
+    value.to_i64
+  end
+end
+
+abstract struct MySql::Type
+  def self.type_for(type : UInt8.class)
+    Tiny
+  end
+
+  def self.type_for(type : UInt16.class)
+    Short
+  end
+
+  def self.type_for(type : UInt32.class)
+    Long
+  end
+
+  def self.type_for(type : UInt64.class)
+    LongLong
+  end
+end
+
+struct MySql::Type::Tiny
+  def self.write(packet, value : UInt8)
+    packet.write_bytes(value, IO::ByteFormat::LittleEndian)
+  end
+end
+
+struct MySql::Type::Short
+  def self.write(packet, value : UInt16)
+    packet.write_bytes(value, IO::ByteFormat::LittleEndian)
+  end
+end
+
+struct MySql::Type::Long
+  def self.write(packet, value : UInt32)
+    packet.write_bytes(value, IO::ByteFormat::LittleEndian)
+  end
+end
+
+struct MySql::Type::LongLong
+  def self.write(packet, value : UInt64)
+    packet.write_bytes(value, IO::ByteFormat::LittleEndian)
+  end
+end
+
+class MySql::Statement
+  private def perform_exec_or_query(args : Enumerable)
+    raise ArgumentError.new("MySQL argument count does not match placeholders") unless args.size == @params.size
+    connection = conn
+    connection.write_packet do |packet|
+      packet.write_byte(0x17_u8)
+      packet.write_bytes(@statement_id, IO::ByteFormat::LittleEndian)
+      packet.write_byte(0_u8)
+      packet.write_bytes(1_u32, IO::ByteFormat::LittleEndian)
+      unless @params.empty?
+        nulls = Bytes.new((@params.size + 7) // 8, 0_u8)
+        args.each_with_index { |value, index| nulls[index // 8] |= (1_u8 << (index % 8)) if value.nil? }
+        packet.write(nulls)
+        packet.write_byte(1_u8)
+        args.each do |argument|
+          value = MySql::Type.to_mysql(argument)
+          packet.write_byte(MySql::Type.type_for(value.class).hex_value)
+          packet.write_byte(value.is_a?(UInt8 | UInt16 | UInt32 | UInt64) ? 0x80_u8 : 0_u8)
+        end
+        args.each do |argument|
+          next if argument.nil?
+          value = MySql::Type.to_mysql(argument)
+          MySql::Type.type_for(value.class).write(packet, value)
+        end
+      end
+    end
+    connection.read_packet do |packet|
+      case header = packet.read_byte!
+      when 255
+        connection.handle_err_packet(packet)
+      when 0
+        DB::ExecResult.new(packet.read_lenenc_int.to_i64, packet.read_lenenc_int.to_i64)
+      else
+        MySql::ResultSet.new(self, packet.read_lenenc_int(header))
+      end
+    end
+  end
+end
+
+require "json"
+
 module Example::MySQLStore
   struct QueryEvent
     getter query_name : ::String
@@ -183,6 +309,16 @@ module Example::MySQLStore
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+
+  private module MySQLJSONConverter
+    def self.from_db(value : String) : JSON::Any
+      JSON.parse(value)
+    end
+
+    def self.to_db(value : JSON::Any) : String
+      value.to_json
+    end
+  end
 
   def self.open(uri : String, *, observer : QueryObserver? = nil, &)
     DB.open(uri) do |database|
@@ -364,6 +500,79 @@ module Example::MySQLStore
     end
   end
 
+  struct InsertNativeValuesParams
+    getter id : UInt64
+    getter tiny : UInt8
+    getter small : UInt16
+    getter medium : UInt32
+    getter regular : UInt32
+    getter flags : UInt64
+    getter enabled : UInt64
+    getter year_value : Int32
+    getter document : JSON::Any
+
+    def initialize(@id : UInt64, @tiny : UInt8, @small : UInt16, @medium : UInt32, @regular : UInt32, @flags : UInt64, @enabled : UInt64, @year_value : Int32, @document : JSON::Any)
+    end
+  end
+
+  struct NativeValuesRow
+    getter id : UInt64
+    getter tiny : UInt8
+    getter small : UInt16
+    getter medium : UInt32
+    getter regular : UInt32
+    getter flags : UInt64
+    getter enabled : UInt64
+    getter year_value : Int32
+    getter document : JSON::Any
+    getter optional_unsigned : UInt64?
+    getter optional_document : JSON::Any?
+    getter optional_flags : UInt64?
+    getter optional_year : Int32?
+
+    def initialize(@id : UInt64, @tiny : UInt8, @small : UInt16, @medium : UInt32, @regular : UInt32, @flags : UInt64, @enabled : UInt64, @year_value : Int32, @document : JSON::Any, @optional_unsigned : UInt64?, @optional_document : JSON::Any?, @optional_flags : UInt64?, @optional_year : Int32?)
+    end
+  end
+
+  struct GetNativeValuesParams
+    getter id : UInt64
+
+    def initialize(@id : UInt64)
+    end
+  end
+
+  struct UpdateNativeOptionalParams
+    getter value : UInt64?
+    getter document : JSON::Any?
+    getter flags : UInt64?
+    getter year_value : Int32?
+    getter id : UInt64
+
+    def initialize(@value : UInt64?, @document : JSON::Any?, @flags : UInt64?, @year_value : Int32?, @id : UInt64)
+    end
+  end
+
+  struct NativeValuesByIdsRow
+    getter id : UInt64
+
+    def initialize(@id : UInt64)
+    end
+  end
+
+  struct NativeValuesByIdsParams
+    getter ids : Array(UInt64)
+
+    def initialize(@ids : Array(UInt64))
+    end
+  end
+
+  struct CountNativeValuesRow
+    getter total : Int64
+
+    def initialize(@total : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
@@ -444,6 +653,14 @@ module Example::MySQLStore
 
     private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
       yield @db
+    end
+
+    private def __crsql_from_db(value, converter)
+      value.nil? ? nil : converter.from_db(value)
+    end
+
+    private def __crsql_to_db(value, converter)
+      value.nil? ? nil : converter.to_db(value)
     end
 
     CREATE_AUTHOR_SQL = "INSERT INTO authors (name, bio) VALUES (?, ?)"
@@ -837,6 +1054,155 @@ module Example::MySQLStore
         __crsql_execute do |__crsql_executor|
           __crsql_executor.query_one?(GET_OPTIONAL_AMOUNT_SQL, id) do |__sqlc_rs|
             GetOptionalAmountRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
+          end
+        end
+      end
+    end
+
+    INSERT_NATIVE_VALUES_SQL = "INSERT INTO native_values (id, tiny, small, medium, regular, flags, enabled, year_value, document)\nVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+
+    # Source: "query.sql"
+    def insert_native_values(params : InsertNativeValuesParams) : Nil
+      self.insert_native_values(id: params.id, tiny: params.tiny, small: params.small, medium: params.medium, regular: params.regular, flags: params.flags, enabled: params.enabled, year_value: params.year_value, document: params.document)
+    end
+
+    # Source: "query.sql"
+    def insert_native_values(*, id : UInt64, tiny : UInt8, small : UInt16, medium : UInt32, regular : UInt32, flags : UInt64, enabled : UInt64, year_value : Int32, document : JSON::Any) : Nil
+      __crsql_observe("InsertNativeValues") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(INSERT_NATIVE_VALUES_SQL, id, tiny, small, medium, regular, flags, enabled, year_value, MySQLJSONConverter.to_db(document))
+          nil
+        end
+      end
+    end
+
+    GET_NATIVE_VALUES_SQL = "SELECT id, tiny, small, medium, regular, flags, enabled, year_value, document, optional_unsigned, optional_document, optional_flags, optional_year FROM native_values WHERE id = ?"
+
+    # Source: "query.sql"
+    def get_native_values(params : GetNativeValuesParams) : NativeValuesRow
+      self.get_native_values(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_native_values?(params : GetNativeValuesParams) : NativeValuesRow?
+      self.get_native_values?(id: params.id)
+    end
+
+    # Source: "query.sql"
+    def get_native_values(*, id : UInt64) : NativeValuesRow
+      __crsql_observe("GetNativeValues") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(GET_NATIVE_VALUES_SQL, id) do |__sqlc_rs|
+            NativeValuesRow.new(__sqlc_rs.read(UInt64), __sqlc_rs.read(UInt8), __sqlc_rs.read(UInt16), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt64), __sqlc_rs.read(UInt64), __sqlc_rs.read(Int32), MySQLJSONConverter.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(UInt64?), __crsql_from_db(__sqlc_rs.read(String?), MySQLJSONConverter), __sqlc_rs.read(UInt64?), __sqlc_rs.read(Int32?))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def get_native_values?(*, id : UInt64) : NativeValuesRow?
+      __crsql_observe("GetNativeValues") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(GET_NATIVE_VALUES_SQL, id) do |__sqlc_rs|
+            NativeValuesRow.new(__sqlc_rs.read(UInt64), __sqlc_rs.read(UInt8), __sqlc_rs.read(UInt16), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt64), __sqlc_rs.read(UInt64), __sqlc_rs.read(Int32), MySQLJSONConverter.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(UInt64?), __crsql_from_db(__sqlc_rs.read(String?), MySQLJSONConverter), __sqlc_rs.read(UInt64?), __sqlc_rs.read(Int32?))
+          end
+        end
+      end
+    end
+
+    UPDATE_NATIVE_OPTIONAL_SQL = "UPDATE native_values SET optional_unsigned = ?, optional_document = ?, optional_flags = ?, optional_year = ? WHERE id = ?"
+
+    # Source: "query.sql"
+    def update_native_optional(params : UpdateNativeOptionalParams) : Nil
+      self.update_native_optional(value: params.value, document: params.document, flags: params.flags, year_value: params.year_value, id: params.id)
+    end
+
+    # Source: "query.sql"
+    def update_native_optional(*, value : UInt64?, document : JSON::Any?, flags : UInt64?, year_value : Int32?, id : UInt64) : Nil
+      __crsql_observe("UpdateNativeOptional") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.exec(UPDATE_NATIVE_OPTIONAL_SQL, value, __crsql_to_db(document, MySQLJSONConverter), flags, year_value, id)
+          nil
+        end
+      end
+    end
+
+    NATIVE_VALUES_BY_IDS_SQL = "SELECT id FROM native_values WHERE id IN (/*SLICE:ids*/?) ORDER BY id"
+
+    # Source: "query.sql"
+    def native_values_by_ids(params : NativeValuesByIdsParams) : Array(NativeValuesByIdsRow)
+      self.native_values_by_ids(ids: params.ids)
+    end
+
+    # Source: "query.sql"
+    def native_values_by_ids(params : NativeValuesByIdsParams, &) : Nil
+      self.native_values_by_ids(ids: params.ids) do |row|
+        yield row
+      end
+    end
+
+    # Source: "query.sql"
+    def native_values_by_ids(*, ids : Array(UInt64)) : Array(NativeValuesByIdsRow)
+      __crsql_observe("NativeValuesByIds") do
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id FROM native_values WHERE id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            NativeValuesByIdsRow.new(__sqlc_rs.read(UInt64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def native_values_by_ids(*, ids : Array(UInt64), &) : Nil
+      __crsql_observe("NativeValuesByIds") do
+        raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
+        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
+        __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
+        raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
+        __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
+          __crsql_dynamic_io << "SELECT id FROM native_values WHERE id IN (/*SLICE:ids*/"
+          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << ") ORDER BY id"
+        end
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
+            yield NativeValuesByIdsRow.new(__sqlc_rs.read(UInt64))
+          end
+          nil
+        end
+      end
+    end
+
+    COUNT_NATIVE_VALUES_SQL = "SELECT COUNT(*) AS total FROM native_values"
+
+    # Source: "query.sql"
+    def count_native_values : CountNativeValuesRow
+      __crsql_observe("CountNativeValues") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one(COUNT_NATIVE_VALUES_SQL) do |__sqlc_rs|
+            CountNativeValuesRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def count_native_values? : CountNativeValuesRow?
+      __crsql_observe("CountNativeValues") do
+        __crsql_execute do |__crsql_executor|
+          __crsql_executor.query_one?(COUNT_NATIVE_VALUES_SQL) do |__sqlc_rs|
+            CountNativeValuesRow.new(__sqlc_rs.read(Int64))
           end
         end
       end

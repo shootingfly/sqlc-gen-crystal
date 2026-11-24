@@ -31,7 +31,12 @@ module CrSQL
       "binary" => "Bytes", "varbinary" => "Bytes", "blob" => "Bytes",
       "tinyblob" => "Bytes", "mediumblob" => "Bytes", "longblob" => "Bytes",
       "date" => "Time", "datetime" => "Time", "timestamp" => "Time", "time" => "Time::Span",
-      "enum" => "String", "set" => "String",
+      "enum" => "String", "set" => "String", "json" => "String", "bit" => "UInt64", "year" => "Int32",
+    }
+
+    MYSQL_UNSIGNED_TYPES = {
+      "tinyint" => "UInt8", "smallint" => "UInt16", "mediumint" => "UInt32",
+      "int" => "UInt32", "integer" => "UInt32", "bigint" => "UInt64",
     }
 
     SQLITE_TYPES = {
@@ -60,6 +65,7 @@ module CrSQL
     getter uses_enum_arrays = false
     getter uses_arrays = false
     getter uses_time = false
+    getter uses_json = false
     getter uses_array_bind = false
     @default_schema : String
     @overrides : Array(Protocol::TypeOverride)
@@ -174,6 +180,10 @@ module CrSQL
         return Resolution.new(array_type(type, column), array_type(type, column)) if column.is_array
         return Resolution.new(type, "Bytes", type)
       end
+      if @engine == "mysql" && column.type.name == "json"
+        @uses_json = true
+        return Resolution.new("JSON::Any", "String", "MySQLJSONConverter")
+      end
       if mysql_decimal?(column)
         raise Error.new("MySQL DECIMAL/NUMERIC requires an explicit Float64 override (lossy); cast to CHAR for lossless strings")
       end
@@ -197,6 +207,9 @@ module CrSQL
       if @engine == "mysql"
         return "String" if @mysql_enum_types.includes?(column.type.name)
         name = column.type.name.downcase
+        if column.is_unsigned && (type = MYSQL_UNSIGNED_TYPES[name]?)
+          return type
+        end
         return MYSQL_TYPES[name]? || raise Error.new("Unsupported MySQL database type #{name.inspect}; add an explicit cast or configure db_read_type and a converter")
       end
       if @enums.find(identity)
@@ -221,7 +234,6 @@ module CrSQL
       raise Error.new("SQLite arrays are not supported") if @engine == "sqlite" && column.is_array
       if @engine == "mysql"
         raise Error.new("MySQL arrays are not supported") if column.is_array
-        raise Error.new("Unsigned MySQL integers are not supported by crystal-mysql; add an explicit signed cast") if column.is_unsigned
       end
       raise Error.new("sqlc.embed is only supported in query result columns") if column.embed_table
       raise Error.new("PostgreSQL arrays support at most six dimensions") if column.array_dims > 6

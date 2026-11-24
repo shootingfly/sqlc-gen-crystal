@@ -56,6 +56,12 @@ end
 | `smallint` | `Int16` |
 | `mediumint`、`int`、`integer` | `Int32` |
 | `bigint` | `Int64` |
+| `tinyint unsigned`、`smallint unsigned` | `UInt8`、`UInt16` |
+| `mediumint unsigned`、`int unsigned` | `UInt32` |
+| `bigint unsigned` | `UInt64` |
+| `bit` | `UInt64` |
+| `year` | `Int32` |
+| `json` | `JSON::Any` |
 | `float` | `Float32` |
 | `double`、`real` | `Float64` |
 | `decimal`、`numeric` | 默认拒绝隐式有损映射；显式覆盖后可使用 `Float64` |
@@ -99,7 +105,11 @@ FROM exact_values WHERE id = sqlc.arg(id);
 
 完整示例同时演示了显式接受浮点误差和精确字符串往返；后者通过超过浮点精度范围的正数、负数、边界数值及最小小数实库测试。
 
-当前驱动不能正确读写无符号整数，生成器根据 sqlc 的 `unsigned` 元数据拒绝这类列。可在查询中显式转换到有符号范围内的类型。`bit`、`year`、空间类型和原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）类型也默认报错；需要显式转换到驱动支持的类型。日期零值、时间范围和时间精度受驱动本身限制。
+生成代码携带无符号整数的二进制读写适配，按实际位宽读取并设置参数的无符号标志，支持 `UInt64::MAX`，无需经由字符串或浮点数。`BIT` 按最高 64 位的位模式读写；`YEAR` 保留数据库的年份数值，包括零年份。可空列使用对应可空类型。
+
+原生 JSON（JavaScript Object Notation，JavaScript 对象表示法）通过驱动的长度编码文本读取，生成器在边界转换为 `JSON::Any`，支持对象、数组、标量及文档空值。数据库空值和文档中的空值会保留区别。需要保留超出 `JSON::Any` 数值能力的原始文本时，可显式配置 `db_type: json`、`crystal_type: String`，不经过文档解析。
+
+`DB::ExecResult.last_insert_id` 和 `:execlastid` 仍是 `Int64`，不能用来返回超过其上限的自增编号；这不影响显式传入和查询 `UInt64` 业务编号。空间类型仍明确报错。日期零值、时间范围和时间精度仍受驱动时间实现限制。
 
 MySQL `enum` 和 `set` 都使用字符串；sqlc 会把两者放入同一个枚举目录，生成器不将其转换成只能表示单个值的 Crystal 枚举。
 
@@ -115,6 +125,6 @@ make check
 
 已在 MySQL 8.4.5、9.3.0 和 crystal-mysql 0.18.0 上通过实库验证。完整认证测试需要额外设置 `MYSQL_TLS_DIR` 指向通过 `sh spec/support/mysql_tls.sh /tmp/crsql-test-tls` 创建的临时证书目录；服务器须使用其中的服务器证书。若测试认证的服务器不同于基本查询测试服务器，可设置 `MYSQL_AUTH_ADMIN_URL`。认证测试会创建并清理临时账号，因此管理连接须有创建账号和授权权限。
 
-测试会删除测试库中 `authors`、`type_values` 和 `exact_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
+测试会删除测试库中 `authors`、`type_values`、`exact_values` 和 `native_values` 的数据，请勿使用业务库。自动检查同时运行 PostgreSQL 和 MySQL 测试。
 
 动态列表约定依据 [sqlc 官方宏文档](https://docs.sqlc.dev/en/latest/reference/macros.html)，执行注解见 [sqlc 官方查询注解](https://docs.sqlc.dev/en/latest/reference/query-annotations.html)。
