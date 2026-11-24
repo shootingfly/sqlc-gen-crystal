@@ -30,7 +30,28 @@ end
 
 支持参数记录、表结果结构、字段重命名、类型覆盖、转换器、查询观察器、逐行读取以及 `sqlc.slice` 动态列表。动态列表使用 `?` 占位符，所有值通过驱动绑定；空列表报错。重复命名参数由 sqlc 按占位符分别提供，生成器按位置绑定；重名字段自动加数字后缀，例如 `name`、`name_2`。
 
-事务使用调用方传入的连接，支持 `with_transaction` 和嵌套 `transaction`。`:copyfrom` 为 PostgreSQL 专属功能，MySQL 生成时明确报错。MySQL 不支持当前 `statement_timeout` 接口，传入非空超时时间会立即报错；不会套用 PostgreSQL 的超时语句。
+事务使用调用方传入的连接，支持 `with_transaction` 和嵌套 `transaction`。`:copyfrom` 为 PostgreSQL 专属功能，MySQL 生成时明确报错。支持原生只读查询超时和主动取消，见下文。
+
+## 执行超时与取消
+
+```crystal
+queries.with_timeout(500.milliseconds).list_authors
+
+token = App::Store::CancellationToken.new
+controlled = queries.with_cancellation(token)
+# Call token.cancel from another fiber while a query is running.
+controlled.list_authors
+```
+
+`statement_timeout:` 构造参数和 `with_timeout` 接受非负时间，正数向上取整到毫秒，最多为 `2147483647` 毫秒。正数仅支持原生只读 `SELECT`，对写入及其他语句在执行前报错。每次调用在原连接临时设置 `max_execution_time`，结束后恢复原值；`nil` 沿用会话配置，零临时关闭限制。未配置控制时没有额外配置语句。原生超时不是锁等待、网络通信或整个请求的期限；查询中的 `MAX_EXECUTION_TIME` 提示可覆盖会话值，修改数据的存储函数及存储程序内的查询不受该原生限制。
+
+取消使用相同凭据新建一条独立物理连接，对目标连接执行 `KILL QUERY`，不从调用方的连接池再次取连接。需要服务器允许额外连接；普通账号可以取消自己的查询，无需管理权限。目标连接在取消监控退出前不会返回池中，避免误杀后续查询。使用代理时必须保证控制连接能访问同一服务器上的目标连接。取消不关闭目标连接，也不会自动回滚整个调用方事务。
+
+生成模块提供 `QueryTimeout` 和 `QueryCancelled`，均继承 `DB::Error`。原生超时错误及服务器超时计数增长都会报告前者，避免把 `SLEEP` 等函数超时后返回的普通结果当作成功。其他数据库错误保留原异常。观测回调收到同一异常；会话恢复失败时丢弃连接，已有查询异常优先保留。
+
+`with_cancellation(nil)` 为派生对象关闭取消；令牌只能取消一次，后续操作请新建令牌。超时、观测和事务派生对象都会保留令牌。取消是尽力而为，可能与正常完成竞争，已经完成的写入不会撤销。每条语句分别受控，不提供整个批量操作的总期限。
+
+原生规则见 [MySQL 执行时限](https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html#sysvar_max_execution_time)、[取消语句](https://dev.mysql.com/doc/refman/8.4/en/kill.html) 和 [超时计数](https://dev.mysql.com/doc/refman/8.4/en/server-status-variables.html#statvar_Max_execution_time_exceeded)。行为验证见 [执行控制测试](../spec/mysql/control_spec.cr)。
 
 ## 连接认证限制
 

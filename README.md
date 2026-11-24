@@ -180,7 +180,7 @@ author = queries.with_timeout(2.seconds).get_author(id: 1_i64)
 
 也可用 `Queries.new(db, statement_timeout: 2.seconds)` 设置对象的默认值。`with_timeout(nil)` 沿用服务器设置，`with_timeout(0.seconds)` 临时关闭语句超时。未配置时，普通查询不会额外执行配置语句或开启事务。
 
-该功能不修改驱动，不提供主动取消或整个请求的截止时间。错误、批量操作和精度规则见 [服务器端单次超时](docs/timeouts.md)。
+以上为 PostgreSQL 行为，不修改其驱动。MySQL 支持原生只读查询超时及独立控制连接取消，SQLite 支持进度回调超时及取消；用法与边界分别见 [MySQL 执行控制](docs/mysql.md#执行超时与取消) 和 [SQLite 执行控制](docs/sqlite.md#执行超时与取消)。这些机制均不提供整个请求的截止时间。PostgreSQL 的错误、批量操作和精度规则见 [服务器端单次超时](docs/timeouts.md)。
 
 ## 按查询名观测耗时和错误
 

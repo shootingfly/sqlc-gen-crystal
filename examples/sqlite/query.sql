@@ -58,3 +58,15 @@ FROM authors a LEFT JOIN type_values t ON t.id = a.id ORDER BY a.id;
 
 -- name: UpdateOptionalMoment :exec
 UPDATE type_values SET optional_moment = sqlc.narg(moment) WHERE id = sqlc.arg(id);
+
+-- name: SlowTotal :one
+SELECT CAST(SUM(a.value * b.value + c.value) AS INTEGER) AS total
+FROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c CROSS JOIN work_values d;
+
+-- name: SlowInsert :exec
+INSERT INTO authors (name)
+SELECT CAST(a.value AS TEXT) FROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c;
+
+-- name: StreamSequence :many
+SELECT CAST(a.value + b.value * 100 + c.value * 10000 AS INTEGER) AS value
+FROM work_values a CROSS JOIN work_values b CROSS JOIN work_values c;

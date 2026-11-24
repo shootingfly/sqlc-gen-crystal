@@ -8,7 +8,7 @@ describe "SQLite generation" do
     source.should_not contain(%(require "mysql"))
     source.should_not contain("pg_catalog")
     source.should_not contain("__crsql_mysql_bytes")
-    source.should contain("statement_timeout is not supported with SQLite")
+    source.should contain("__crsql_with_control")
   end
 
   it "uses SQLite integer widths, floats and driver-supported conversions" do

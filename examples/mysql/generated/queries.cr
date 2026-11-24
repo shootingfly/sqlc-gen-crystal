@@ -17,10 +17,23 @@ class MySql::ReadPacket
 end
 
 class MySql::Connection
+  @__crsql_mysql_options : Options? = nil
+  @__crsql_connection_id : UInt32 = 0_u32
+
+  def __crsql_connection_id : UInt32
+    @__crsql_connection_id
+  end
+
+  def __crsql_new_control_connection : MySql::Connection
+    mysql_options = @__crsql_mysql_options || raise DB::Error.new("Cancellation requires a driver-created MySQL connection")
+    MySql::Connection.new(@options, mysql_options, crsql_auth: true)
+  end
+
   # Separate constructor so applications still use the driver's pooled connection
   # and statement classes, with the current authentication protocol.
   def initialize(options : DB::Connection::Options, mysql_options : Options, *, crsql_auth : Bool)
     super(options)
+    @__crsql_mysql_options = mysql_options
     transport = mysql_options.transport
     hostname = transport.host
     @socket = case transport.scheme
@@ -29,12 +42,12 @@ class MySql::Connection
               else             raise ArgumentError.new("Unsupported MySQL transport")
               end
     begin
-      nonce, plugin, capabilities, version = read_packet do |packet|
+      nonce, plugin, capabilities, version, connection_id = read_packet do |packet|
         protocol = packet.read_byte!
         handle_err_packet(packet) if protocol == 255
         raise PacketError.new("Unsupported MySQL handshake wire_version") unless protocol == 10
         wire_version = packet.read_string
-        packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian) # connection identifier
+        wire_id = packet.read_bytes(UInt32, IO::ByteFormat::LittleEndian)
         wire_nonce = Bytes.new(20)
         packet.read_fully(wire_nonce[0, 8])
         packet.read_byte!
@@ -49,9 +62,10 @@ class MySql::Connection
         wire_nonce[8, 12].copy_from(tail[0, 12])
         wire_capabilities = lower | (upper << 16)
         wire_plugin = wire_capabilities.bits_set?(0x0008_0000_u32) ? packet.read_string : "mysql_native_password"
-        {wire_nonce, wire_plugin, wire_capabilities, wire_version}
+        {wire_nonce, wire_plugin, wire_capabilities, wire_version, wire_id}
       end
       @server_version = version
+      @__crsql_connection_id = connection_id
       flags = 0x0008_a205_u32 & capabilities
       unless flags.bits_set?(0x0008_0200_u32)
         raise PacketError.new("MySQL server must support protocol 4.1 and plugin authentication")
@@ -315,6 +329,49 @@ end
 
 require "json"
 
+class MySql::Connection::PacketError
+  getter code : Int32?
+
+  def initialize(message : String, @code : Int32? = nil)
+    super(message)
+  end
+end
+
+class MySql::Connection
+  def handle_err_packet(packet)
+    code = packet.read_bytes(UInt16, IO::ByteFormat::LittleEndian).to_i32
+    packet.skip(6)
+    message = packet.read_string
+    error = PacketError.new(message, code)
+    if {1053, 1152, 1927, 2006, 2013}.includes?(code)
+      raise DB::ConnectionLost.new(self, error)
+    end
+    raise error
+  end
+end
+
+class MySql::ResultSet
+  def move_next : Bool
+    return false if @eof_reached
+    @row_packet.try(&.discard)
+    @row_packet = packet = @conn.build_read_packet
+    @header = packet.read_byte!
+    if @header == 0xfe_u8
+      @eof_reached = true
+      return false
+    elsif @header == 0xff_u8
+      @eof_reached = true
+      @conn.handle_err_packet(packet)
+    end
+    @column_index = 0
+    packet.read_fully(@null_bitmap_slice)
+    true
+  rescue error
+    @eof_reached = true
+    raise error
+  end
+end
+
 module Example::MySQLStore
   struct QueryEvent
     getter query_name : ::String
@@ -330,6 +387,106 @@ module Example::MySQLStore
   end
 
   alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+
+  class CancellationToken
+    @cancelled = Atomic(Int32).new(0)
+
+    def cancel : Nil
+      @cancelled.set(1)
+      nil
+    end
+
+    def cancelled? : Bool
+      @cancelled.get != 0
+    end
+  end
+
+  class QueryCancelled < DB::Error
+    def initialize
+      super("Query was cancelled")
+    end
+  end
+
+  class QueryTimeout < DB::Error
+    def initialize
+      super("Query execution timed out")
+    end
+  end
+
+  private class MySQLQueryControl
+    def self.run(connection : MySql::Connection, timeout : Int32?, token : CancellationToken?, read_only : Bool, &block : MySql::Connection -> U) : U forall U
+      raise QueryCancelled.new if token.try(&.cancelled?)
+      raise ArgumentError.new("MySQL execution timeout only supports read-only SELECT statements") if timeout && timeout > 0 && !read_only
+      before_timeouts : UInt64? = nil
+      previous : Int64? = nil
+      control : MySql::Connection? = nil
+      finished = Atomic(Int32).new(0)
+      attempted = Atomic(Int32).new(0)
+      completed : Channel(Exception?)? = nil
+      failure : Exception? = nil
+      begin
+        if timeout
+          previous = connection.query_one("SELECT @@session.max_execution_time", as: Int64)
+          before_timeouts = connection.query_one("SHOW SESSION STATUS LIKE 'Max_execution_time_exceeded'") { |rs| rs.read(String); rs.read(String).to_u64 }
+          connection.exec("SET SESSION max_execution_time = ?", timeout)
+        end
+        if token
+          control = connection.__crsql_new_control_connection
+          controller = control
+          id = connection.__crsql_connection_id
+          completed = result = Channel(Exception?).new(1)
+          spawn do
+            error : Exception? = nil
+            begin
+              while finished.get == 0
+                if token.cancelled?
+                  attempted.set(1)
+                  controller.unprepared.exec("KILL QUERY #{id}")
+                end
+                sleep 1.millisecond
+              end
+            rescue caught
+              error = caught
+            ensure
+              result.send(error)
+            end
+          end
+        end
+        raise QueryCancelled.new if token.try(&.cancelled?)
+        value = yield connection
+        raise QueryCancelled.new if attempted.get != 0
+        value
+      rescue error : MySql::Connection::PacketError
+        failure = error
+        raise QueryTimeout.new if error.code == 3024
+        raise QueryCancelled.new if error.code == 1317 && token.try(&.cancelled?)
+        raise error
+      rescue error
+        failure = error
+        raise error
+      ensure
+        finished.set(1)
+        controller_error = completed.try(&.receive)
+        expired = false
+        begin
+          control.try(&.close)
+          if previous
+            after = connection.query_one("SHOW SESSION STATUS LIKE 'Max_execution_time_exceeded'") { |rs| rs.read(String); rs.read(String).to_u64 }
+            expired = before_timeouts != after
+            connection.exec("SET SESSION max_execution_time = ?", previous)
+          end
+        rescue cleanup_error
+          begin
+            connection.close
+          rescue
+          end
+          raise cleanup_error if failure.nil?
+        end
+        raise QueryTimeout.new if expired && failure.nil?
+        raise controller_error if controller_error && failure.nil?
+      end
+    end
+  end
 
   private module MySQLJSONConverter
     def self.from_db(value : String) : JSON::Any
@@ -622,15 +779,57 @@ module Example::MySQLStore
     end
   end
 
+  struct SlowValueRow
+    getter value : Int64
+
+    def initialize(@value : Int64)
+    end
+  end
+
+  struct ReadExecutionTimeoutRow
+    getter value : Int64
+
+    def initialize(@value : Int64)
+    end
+  end
+
+  struct SlowCountRow
+    getter value : Int64
+
+    def initialize(@value : Int64)
+    end
+  end
+
   class Queries
     @db : DB::Database | DB::Connection
     @transaction : DB::Transaction?
     @statement_timeout_ms : Int32?
     getter observer : QueryObserver?
+    getter cancellation : CancellationToken?
 
-    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil)
-      raise ArgumentError.new("statement_timeout is not supported with MySQL") unless statement_timeout.nil?
-      @statement_timeout_ms = nil
+    def with_cancellation(token : CancellationToken?) : Queries
+      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: observer, cancellation: token)
+    end
+
+    private def __crsql_with_connection(&block : DB::Connection -> U) : U forall U
+      source = @db
+      if source.is_a?(DB::Database)
+        source.using_connection { |connection| yield connection }
+      else
+        yield source
+      end
+    end
+
+    def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil, @cancellation : CancellationToken? = nil)
+      @statement_timeout_ms = statement_timeout.try do |duration|
+        nanoseconds = duration.to_nanoseconds
+        raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
+        milliseconds = (nanoseconds + 999_999) // 1_000_000
+        if milliseconds > Int32::MAX
+          raise ArgumentError.new("statement_timeout exceeds database's maximum of 2147483647 milliseconds")
+        end
+        milliseconds.to_i32
+      end
       if source.is_a?(DB::Transaction)
         @db = source.connection
         @transaction = source
@@ -645,21 +844,21 @@ module Example::MySQLStore
     end
 
     def with_timeout(duration : Time::Span?) : Queries
-      Queries.new(@transaction || @db, statement_timeout: duration, observer: observer)
+      Queries.new(@transaction || @db, statement_timeout: duration, observer: observer, cancellation: cancellation)
     end
 
     def with_observer(callback : QueryObserver?) : Queries
-      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback)
+      Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback, cancellation: cancellation)
     end
 
     def with_transaction(transaction : DB::Transaction) : Queries
-      Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+      Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
     end
 
     def transaction(&)
       context = @transaction || @db
       context.transaction do |transaction|
-        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)
       end
     end
 
@@ -700,8 +899,11 @@ module Example::MySQLStore
       end
     end
 
-    private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-      yield @db
+    private def __crsql_execute(*, transactional : Bool = false, read_only : Bool = true, &block : (DB::Database | DB::Connection) -> U) : U forall U
+      return yield @db unless @statement_timeout_ms || cancellation
+      __crsql_with_connection do |connection|
+        MySQLQueryControl.run(connection.as(MySql::Connection), @statement_timeout_ms, cancellation, read_only) { |controlled| yield controlled }
+      end
     end
 
     private def __crsql_from_db(value, converter)
@@ -722,7 +924,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def create_author(*, name : String, bio : String?) : Int64
       __crsql_observe("CreateAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(CREATE_AUTHOR_SQL, name, bio).last_insert_id
         end
       end
@@ -743,7 +945,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_author(*, id : Int64) : AuthorsRow
       __crsql_observe("GetAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_AUTHOR_SQL, id) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -754,7 +956,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_author?(*, id : Int64) : AuthorsRow?
       __crsql_observe("GetAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_AUTHOR_SQL, id) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -767,7 +969,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def list_authors : Array(AuthorsRow)
       __crsql_observe("ListAuthors") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_all(LIST_AUTHORS_SQL) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -778,7 +980,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def list_authors(&) : Nil
       __crsql_observe("ListAuthors") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_each(LIST_AUTHORS_SQL) do |__sqlc_rs|
             yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -797,7 +999,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def rename_author(*, name : String, id : Int64) : Int64
       __crsql_observe("RenameAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(RENAME_AUTHOR_SQL, name, id).rows_affected
         end
       end
@@ -813,7 +1015,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def delete_author(*, id : Int64) : Nil
       __crsql_observe("DeleteAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(DELETE_AUTHOR_SQL, id)
           nil
         end
@@ -830,7 +1032,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def insert_author(*, name : String, bio : String?) : DB::ExecResult
       __crsql_observe("InsertAuthor") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(INSERT_AUTHOR_SQL, name, bio)
         end
       end
@@ -867,7 +1069,7 @@ module Example::MySQLStore
           __crsql_dynamic_io << "?"
           __crsql_dynamic_io << "\nORDER BY id"
         end
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -892,7 +1094,7 @@ module Example::MySQLStore
           __crsql_dynamic_io << "?"
           __crsql_dynamic_io << "\nORDER BY id"
         end
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
             yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -916,7 +1118,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def authors_by_name(*, name : String) : AuthorsRow
       __crsql_observe("AuthorsByName") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(AUTHORS_BY_NAME_SQL, name) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -927,7 +1129,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def authors_by_name?(*, name : String) : AuthorsRow?
       __crsql_observe("AuthorsByName") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(AUTHORS_BY_NAME_SQL, name) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -952,7 +1154,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def repeated_name(*, name : String, name_2 : String?) : Array(AuthorsRow)
       __crsql_observe("RepeatedName") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_all(REPEATED_NAME_SQL, name, name_2) do |__sqlc_rs|
             AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -963,7 +1165,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def repeated_name(*, name : String, name_2 : String?, &) : Nil
       __crsql_observe("RepeatedName") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_each(REPEATED_NAME_SQL, name, name_2) do |__sqlc_rs|
             yield AuthorsRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String), __sqlc_rs.read(String?))
           end
@@ -982,7 +1184,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def insert_types(*, id : Int64, tiny : Int8, small : Int16, medium : Int32, regular : Int32, large : Int64, single_value : Float32, double_value : Float64, amount : Float64, flag : Int8, payload : Bytes, day : Time, moment : Time, duration : Time::Span, status : String, tags : String) : Nil
       __crsql_observe("InsertTypes") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(INSERT_TYPES_SQL, id, tiny, small, medium, regular, large, single_value, double_value, amount, flag, payload, day, moment, duration, status, tags)
           nil
         end
@@ -1004,7 +1206,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_types(*, id : Int64) : TypeValuesRow
       __crsql_observe("GetTypes") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_TYPES_SQL, id) do |__sqlc_rs|
             TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
           end
@@ -1015,7 +1217,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_types?(*, id : Int64) : TypeValuesRow?
       __crsql_observe("GetTypes") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_TYPES_SQL, id) do |__sqlc_rs|
             TypeValuesRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(Int8), __sqlc_rs.read(Int16), __sqlc_rs.read(Int32), __sqlc_rs.read(Int32), __sqlc_rs.read(Int64), __sqlc_rs.read(Float32), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64), __sqlc_rs.read(Float64?), __sqlc_rs.read(Int8), __crsql_mysql_bytes(__sqlc_rs.read).not_nil!, __crsql_mysql_bytes(__sqlc_rs.read), __crsql_mysql_bytes(__sqlc_rs.read), __sqlc_rs.read(Time), __sqlc_rs.read(Time), __sqlc_rs.read(Time::Span), __sqlc_rs.read(String), __sqlc_rs.read(String))
           end
@@ -1033,7 +1235,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def insert_exact_value(*, id : Int64, amount : String) : Nil
       __crsql_observe("InsertExactValue") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(INSERT_EXACT_VALUE_SQL, id, amount)
           nil
         end
@@ -1055,7 +1257,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_exact_value(*, id : Int64) : GetExactValueRow
       __crsql_observe("GetExactValue") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_EXACT_VALUE_SQL, id) do |__sqlc_rs|
             GetExactValueRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
           end
@@ -1066,7 +1268,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_exact_value?(*, id : Int64) : GetExactValueRow?
       __crsql_observe("GetExactValue") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_EXACT_VALUE_SQL, id) do |__sqlc_rs|
             GetExactValueRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String))
           end
@@ -1089,7 +1291,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_optional_amount(*, id : Int64) : GetOptionalAmountRow
       __crsql_observe("GetOptionalAmount") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_OPTIONAL_AMOUNT_SQL, id) do |__sqlc_rs|
             GetOptionalAmountRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
           end
@@ -1100,7 +1302,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_optional_amount?(*, id : Int64) : GetOptionalAmountRow?
       __crsql_observe("GetOptionalAmount") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_OPTIONAL_AMOUNT_SQL, id) do |__sqlc_rs|
             GetOptionalAmountRow.new(__sqlc_rs.read(Int64), __sqlc_rs.read(String?))
           end
@@ -1118,7 +1320,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def insert_native_values(*, id : UInt64, tiny : UInt8, small : UInt16, medium : UInt32, regular : UInt32, flags : UInt64, enabled : UInt64, year_value : Int32, document : JSON::Any) : Nil
       __crsql_observe("InsertNativeValues") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(INSERT_NATIVE_VALUES_SQL, id, tiny, small, medium, regular, flags, enabled, year_value, MySQLJSONConverter.to_db(document))
           nil
         end
@@ -1140,7 +1342,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_native_values(*, id : UInt64) : NativeValuesRow
       __crsql_observe("GetNativeValues") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(GET_NATIVE_VALUES_SQL, id) do |__sqlc_rs|
             NativeValuesRow.new(__sqlc_rs.read(UInt64), __sqlc_rs.read(UInt8), __sqlc_rs.read(UInt16), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt64), __sqlc_rs.read(UInt64), __sqlc_rs.read(Int32), MySQLJSONConverter.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(UInt64?), __crsql_from_db(__sqlc_rs.read(String?), MySQLJSONConverter), __sqlc_rs.read(UInt64?), __sqlc_rs.read(Int32?))
           end
@@ -1151,7 +1353,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def get_native_values?(*, id : UInt64) : NativeValuesRow?
       __crsql_observe("GetNativeValues") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(GET_NATIVE_VALUES_SQL, id) do |__sqlc_rs|
             NativeValuesRow.new(__sqlc_rs.read(UInt64), __sqlc_rs.read(UInt8), __sqlc_rs.read(UInt16), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt32), __sqlc_rs.read(UInt64), __sqlc_rs.read(UInt64), __sqlc_rs.read(Int32), MySQLJSONConverter.from_db(__sqlc_rs.read(String)), __sqlc_rs.read(UInt64?), __crsql_from_db(__sqlc_rs.read(String?), MySQLJSONConverter), __sqlc_rs.read(UInt64?), __sqlc_rs.read(Int32?))
           end
@@ -1169,7 +1371,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def update_native_optional(*, value : UInt64?, document : JSON::Any?, flags : UInt64?, year_value : Int32?, id : UInt64) : Nil
       __crsql_observe("UpdateNativeOptional") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: false) do |__crsql_executor|
           __crsql_executor.exec(UPDATE_NATIVE_OPTIONAL_SQL, value, __crsql_to_db(document, MySQLJSONConverter), flags, year_value, id)
           nil
         end
@@ -1203,7 +1405,7 @@ module Example::MySQLStore
           __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
           __crsql_dynamic_io << ") ORDER BY id"
         end
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_all(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
             NativeValuesByIdsRow.new(__sqlc_rs.read(UInt64))
           end
@@ -1224,7 +1426,7 @@ module Example::MySQLStore
           __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
           __crsql_dynamic_io << ") ORDER BY id"
         end
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_each(__crsql_dynamic_sql, args: __crsql_dynamic_args) do |__sqlc_rs|
             yield NativeValuesByIdsRow.new(__sqlc_rs.read(UInt64))
           end
@@ -1238,7 +1440,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def count_native_values : CountNativeValuesRow
       __crsql_observe("CountNativeValues") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(COUNT_NATIVE_VALUES_SQL) do |__sqlc_rs|
             CountNativeValuesRow.new(__sqlc_rs.read(Int64))
           end
@@ -1249,7 +1451,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def count_native_values? : CountNativeValuesRow?
       __crsql_observe("CountNativeValues") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(COUNT_NATIVE_VALUES_SQL) do |__sqlc_rs|
             CountNativeValuesRow.new(__sqlc_rs.read(Int64))
           end
@@ -1272,7 +1474,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_duration(*, duration : Time::Span) : EchoDurationRow
       __crsql_observe("EchoDuration") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(ECHO_DURATION_SQL, duration) do |__sqlc_rs|
             EchoDurationRow.new(__sqlc_rs.read(Time::Span))
           end
@@ -1283,7 +1485,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_duration?(*, duration : Time::Span) : EchoDurationRow?
       __crsql_observe("EchoDuration") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(ECHO_DURATION_SQL, duration) do |__sqlc_rs|
             EchoDurationRow.new(__sqlc_rs.read(Time::Span))
           end
@@ -1306,7 +1508,7 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_moment(*, moment : Time) : EchoMomentRow
       __crsql_observe("EchoMoment") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
             EchoMomentRow.new(__sqlc_rs.read(Time))
           end
@@ -1317,9 +1519,81 @@ module Example::MySQLStore
     # Source: "query.sql"
     def echo_moment?(*, moment : Time) : EchoMomentRow?
       __crsql_observe("EchoMoment") do
-        __crsql_execute do |__crsql_executor|
+        __crsql_execute(read_only: true) do |__crsql_executor|
           __crsql_executor.query_one?(ECHO_MOMENT_SQL, moment) do |__sqlc_rs|
             EchoMomentRow.new(__sqlc_rs.read(Time))
+          end
+        end
+      end
+    end
+
+    SLOW_VALUE_SQL = "SELECT CAST(SLEEP(2) + 1 AS SIGNED) AS value"
+
+    # Source: "query.sql"
+    def slow_value : SlowValueRow
+      __crsql_observe("SlowValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(SLOW_VALUE_SQL) do |__sqlc_rs|
+            SlowValueRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def slow_value? : SlowValueRow?
+      __crsql_observe("SlowValue") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(SLOW_VALUE_SQL) do |__sqlc_rs|
+            SlowValueRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    READ_EXECUTION_TIMEOUT_SQL = "SELECT CAST(@@session.max_execution_time AS SIGNED) AS value"
+
+    # Source: "query.sql"
+    def read_execution_timeout : ReadExecutionTimeoutRow
+      __crsql_observe("ReadExecutionTimeout") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(READ_EXECUTION_TIMEOUT_SQL) do |__sqlc_rs|
+            ReadExecutionTimeoutRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def read_execution_timeout? : ReadExecutionTimeoutRow?
+      __crsql_observe("ReadExecutionTimeout") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(READ_EXECUTION_TIMEOUT_SQL) do |__sqlc_rs|
+            ReadExecutionTimeoutRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    SLOW_COUNT_SQL = "SELECT COUNT(*) AS value\nFROM authors a CROSS JOIN authors b CROSS JOIN authors c\nCROSS JOIN authors d CROSS JOIN authors e CROSS JOIN authors f\nWHERE MOD(a.id + b.id + c.id + d.id + e.id + f.id, 17) = 0"
+
+    # Source: "query.sql"
+    def slow_count : SlowCountRow
+      __crsql_observe("SlowCount") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one(SLOW_COUNT_SQL) do |__sqlc_rs|
+            SlowCountRow.new(__sqlc_rs.read(Int64))
+          end
+        end
+      end
+    end
+
+    # Source: "query.sql"
+    def slow_count? : SlowCountRow?
+      __crsql_observe("SlowCount") do
+        __crsql_execute(read_only: true) do |__crsql_executor|
+          __crsql_executor.query_one?(SLOW_COUNT_SQL) do |__sqlc_rs|
+            SlowCountRow.new(__sqlc_rs.read(Int64))
           end
         end
       end

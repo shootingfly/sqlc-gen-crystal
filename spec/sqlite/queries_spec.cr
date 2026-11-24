@@ -1,15 +1,4 @@
-require "spec"
-require "../../examples/sqlite/generated/queries"
-
-private def with_sqlite(&)
-  # A separate, single-connection in-memory database for each example.
-  DB.open("sqlite3::memory:?max_pool_size=1&checkout_timeout=1") do |db|
-    File.read(File.expand_path("../../examples/sqlite/schema.sql", __DIR__)).split(';').each do |statement|
-      db.exec(statement) unless statement.strip.empty?
-    end
-    yield Example::SQLiteStore::Queries.new(db), db
-  end
-end
+require "./spec_helper"
 
 describe Example::SQLiteStore::Queries do
   it "executes returning queries, insert identifiers and affected row counts" do
@@ -115,7 +104,7 @@ describe Example::SQLiteStore::Queries do
     end
   end
 
-  it "observes successes and failures, and rejects unsupported statement timeouts" do
+  it "observes successes and failures with statement timeouts" do
     with_sqlite do |queries|
       events = [] of Example::SQLiteStore::QueryEvent
       observed = queries.with_observer(->(event : Example::SQLiteStore::QueryEvent) { events << event; nil })
@@ -124,7 +113,7 @@ describe Example::SQLiteStore::Queries do
       events.map(&.query_name).should eq(["ListAuthors", "GetAuthor"])
       events[0].success?.should be_true
       events[1].error.should be_a(DB::NoResultsError)
-      expect_raises(ArgumentError, /not supported with SQLite/) { queries.with_timeout(1.second) }
+      queries.with_timeout(1.second).list_authors.should be_empty
     end
   end
 end

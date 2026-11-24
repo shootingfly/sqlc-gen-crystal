@@ -134,12 +134,7 @@ module CrSQL::RuntimeQueries
       end
   CRYSTAL
 
-  MYSQL_TIMEOUT = <<-'CRYSTAL'
-        raise ArgumentError.new("statement_timeout is not supported with MySQL") unless statement_timeout.nil?
-        @statement_timeout_ms = nil
-  CRYSTAL
-
-  MYSQL_EXECUTE = <<-'CRYSTAL'
+  MYSQL_BYTES = <<-'CRYSTAL'
       # crystal-mysql reads BINARY/VARBINARY as String and BLOB as Bytes.
       # Normalize the binary values without interpreting their encoding.
       private def __crsql_mysql_bytes(value) : Bytes?
@@ -152,20 +147,16 @@ module CrSQL::RuntimeQueries
         end
       end
 
-      private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-        yield @db
-      end
-
   CRYSTAL
 
-  SQLITE_EXECUTE = <<-'CRYSTAL'
-      private def __crsql_execute(*, transactional : Bool = false, &block : (DB::Database | DB::Connection) -> U) : U forall U
-        yield @db
-      end
-  CRYSTAL
+  CONTROL_TEMPLATE = SETUP_TEMPLATE
+    .sub("    getter observer : QueryObserver?\n", "    getter observer : QueryObserver?\n" + RuntimeControl::FIELDS)
+    .sub("@observer : QueryObserver? = nil)", "@observer : QueryObserver? = nil, @cancellation : CancellationToken? = nil)")
+    .gsub("observer: observer)", "observer: observer, cancellation: cancellation)")
+    .gsub("observer: callback)", "observer: callback, cancellation: cancellation)")
 
-  SQLITE_SETUP = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", MYSQL_TIMEOUT.sub("MySQL", "SQLite")).sub("    __CRSQL_EXECUTE__", SQLITE_EXECUTE + "\n\n")
-
-  SETUP       = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
-  MYSQL_SETUP = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", MYSQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_EXECUTE + "\n\n")
+  SETUP           = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
+  CONTROL_TIMEOUT = POSTGRESQL_TIMEOUT.gsub("PostgreSQL's", "database's")
+  SQLITE_SETUP    = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT).sub("    __CRSQL_EXECUTE__", RuntimeControl::SQLITE_EXECUTE)
+  MYSQL_SETUP     = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_BYTES + RuntimeControl::MYSQL_EXECUTE)
 end

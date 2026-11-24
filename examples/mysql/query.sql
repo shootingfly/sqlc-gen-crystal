@@ -66,3 +66,15 @@ SELECT CAST(sqlc.arg(duration) AS TIME(6)) AS value;
 
 -- name: EchoMoment :one
 SELECT CAST(sqlc.arg(moment) AS DATETIME(6)) AS value;
+
+-- name: SlowValue :one
+SELECT CAST(SLEEP(2) + 1 AS SIGNED) AS value;
+
+-- name: ReadExecutionTimeout :one
+SELECT CAST(@@session.max_execution_time AS SIGNED) AS value;
+
+-- name: SlowCount :one
+SELECT COUNT(*) AS value
+FROM authors a CROSS JOIN authors b CROSS JOIN authors c
+CROSS JOIN authors d CROSS JOIN authors e CROSS JOIN authors f
+WHERE MOD(a.id + b.id + c.id + d.id + e.id + f.id, 17) = 0;

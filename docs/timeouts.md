@@ -1,5 +1,7 @@
 # 服务器端单次超时
 
+本页描述 PostgreSQL。MySQL 和 SQLite 的执行控制分别见 [MySQL 超时与取消](mysql.md#执行超时与取消) 和 [SQLite 超时与取消](sqlite.md#执行超时与取消)。
+
 通过 `with_timeout` 创建带超时配置的查询对象，原对象保持不变：
 
 ```crystal
