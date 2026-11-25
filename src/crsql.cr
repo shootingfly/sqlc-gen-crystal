@@ -11,6 +11,7 @@ require "./crsql/runtime_types"
 require "./crsql/runtime_control"
 require "./crsql/runtime_queries"
 require "./crsql/mysql_runtime"
+require "./crsql/postgresql_runtime"
 require "./crsql/sql"
 require "./crsql/generator"
 

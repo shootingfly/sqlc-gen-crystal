@@ -12,8 +12,15 @@ describe "query observer generation" do
 
   it "rejects result, parameter and enum names that collide with observer types" do
     %w(QueryEvent QueryObserver).each do |name|
-      naming = CrSQL::Naming.new({"get_row" => name})
-      expect_raises(CrSQL::Error, /conflicts with a builtin or generated helper/) { naming.type("GetRow") }
+      query = [{name: "Get", cmd: ":one", text: "SELECT $1",
+                params: [{number: 1, column: {name: "value", type: {name: "text"}}}],
+                columns: [{name: "value", type: {name: "text"}}]}]
+      %w(get_row get_params).each do |key|
+        options = {emit_params_struct: true, rename: {key => name}}.to_json
+        expect_raises(CrSQL::Error, /conflicts with a builtin or generated helper/) do
+          generated_source(request_with(query.to_json, options))
+        end
+      end
       request = JSON.parse(request_with(%([{"name":"Get","cmd":":one","text":"SELECT value","columns":[{"name":"value","type":{"schema":"public","name":#{name.underscore.to_json}}}]}])))
       request.as_h["catalog"] = JSON.parse({schemas: [{name: "public", enums: [{name: name.underscore, vals: ["value"]}]}]}.to_json)
       expect_raises(CrSQL::Error, /conflicting Crystal constant/) { generated_source(request.to_json) }

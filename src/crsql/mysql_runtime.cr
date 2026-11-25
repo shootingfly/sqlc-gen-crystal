@@ -1,4 +1,7 @@
 module CrSQL::RuntimeMySQL
+  DECIMAL_TYPE_NAMES = %w(BigDecimal MySQLDecimalConverter)
+  JSON_TYPE_NAMES    = %w(MySQLJSONConverter)
+
   TIME              = {{ read_file("#{__DIR__}/runtime/mysql_time.cr") }}
   AUTH              = {{ read_file("#{__DIR__}/runtime/mysql_auth.cr") }}
   STATEMENTS        = {{ read_file("#{__DIR__}/runtime/mysql_statements.cr") }}

@@ -1,4 +1,6 @@
 module CrSQL::RuntimeTypes
+  SQLITE_PRECISE_TIME_TYPE_NAMES = %w(SQLiteTimeConverter)
+
   SQLITE_PRECISE_TIME = <<-'CRYSTAL'
     private module SQLiteTimeConverter
       def self.from_db(value : String) : Time

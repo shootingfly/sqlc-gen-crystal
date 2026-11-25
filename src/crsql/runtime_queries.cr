@@ -1,4 +1,6 @@
 module CrSQL::RuntimeQueries
+  TYPE_NAMES = %w(Queries QueryEvent QueryObserver)
+
   OBSERVATION = <<-'CRYSTAL'
     struct QueryEvent
       getter query_name : ::String
@@ -22,8 +24,9 @@ module CrSQL::RuntimeQueries
       @transaction : DB::Transaction?
       @statement_timeout_ms : Int32?
       getter observer : QueryObserver?
+      __CRSQL_CONTROL_FIELDS__
 
-      def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil)
+      def initialize(source : DB::Database | DB::Connection | DB::Transaction, *, statement_timeout : Time::Span? = nil, @observer : QueryObserver? = nil__CRSQL_CANCELLATION_PARAMETER__)
         __CRSQL_TIMEOUT_SETUP__
         if source.is_a?(DB::Transaction)
           @db = source.connection
@@ -39,24 +42,18 @@ module CrSQL::RuntimeQueries
       end
 
       def with_timeout(duration : Time::Span?) : Queries
-        Queries.new(@transaction || @db, statement_timeout: duration, observer: observer)
+        Queries.new(@transaction || @db, statement_timeout: duration, observer: observer__CRSQL_CANCELLATION_ARGUMENT__)
       end
 
       def with_observer(callback : QueryObserver?) : Queries
-        Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback)
+        Queries.new(@transaction || @db, statement_timeout: statement_timeout, observer: callback__CRSQL_CANCELLATION_ARGUMENT__)
       end
 
       def with_transaction(transaction : DB::Transaction) : Queries
-        Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
+        Queries.new(transaction, statement_timeout: statement_timeout, observer: observer__CRSQL_CANCELLATION_ARGUMENT__)
       end
 
-      def transaction(&)
-        context = @transaction || @db
-        context.transaction do |transaction|
-          yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)
-        end
-      end
-
+      __CRSQL_TRANSACTION__
       private def __crsql_observe(query_name : ::String, &block : -> U) : U forall U
         callback = observer
         return yield unless callback
@@ -85,13 +82,23 @@ module CrSQL::RuntimeQueries
       __CRSQL_EXECUTE__
   CRYSTAL
 
-  POSTGRESQL_TIMEOUT = <<-'CRYSTAL'
+  DEFAULT_TRANSACTION = <<-'CRYSTAL'
+      def transaction(&)
+        context = @transaction || @db
+        context.transaction do |transaction|
+          yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer__CRSQL_CANCELLATION_ARGUMENT__)
+        end
+      end
+
+  CRYSTAL
+
+  TIMEOUT_SETUP = <<-'CRYSTAL'
         @statement_timeout_ms = statement_timeout.try do |duration|
           nanoseconds = duration.to_nanoseconds
           raise ArgumentError.new("statement_timeout must not be negative") if nanoseconds < 0
           milliseconds = (nanoseconds + 999_999) // 1_000_000
           if milliseconds > Int32::MAX
-            raise ArgumentError.new("statement_timeout exceeds PostgreSQL's maximum of 2147483647 milliseconds")
+            raise ArgumentError.new("statement_timeout exceeds __CRSQL_TIMEOUT_OWNER__ maximum of 2147483647 milliseconds")
           end
           milliseconds.to_i32
         end
@@ -149,16 +156,17 @@ module CrSQL::RuntimeQueries
 
   CRYSTAL
 
-  CONTROL_TEMPLATE = SETUP_TEMPLATE
-    .sub("    getter observer : QueryObserver?\n", "    getter observer : QueryObserver?\n" + RuntimeControl::FIELDS)
-    .sub("@observer : QueryObserver? = nil)", "@observer : QueryObserver? = nil, @cancellation : CancellationToken? = nil)")
-    .gsub("observer: observer)", "observer: observer, cancellation: cancellation)")
-    .gsub("observer: callback)", "observer: callback, cancellation: cancellation)")
+  private def self.build_setup(transaction : String, execute : String, *, cancellation : Bool, timeout_owner : String) : String
+    SETUP_TEMPLATE
+      .sub("    __CRSQL_CONTROL_FIELDS__\n", cancellation ? RuntimeControl::FIELDS : "")
+      .sub("      __CRSQL_TIMEOUT_SETUP__", TIMEOUT_SETUP.sub("__CRSQL_TIMEOUT_OWNER__", timeout_owner))
+      .sub("    __CRSQL_TRANSACTION__", transaction)
+      .sub("    __CRSQL_EXECUTE__", execute)
+      .sub("__CRSQL_CANCELLATION_PARAMETER__", cancellation ? ", @cancellation : CancellationToken? = nil" : "")
+      .gsub("__CRSQL_CANCELLATION_ARGUMENT__", cancellation ? ", cancellation: cancellation" : "")
+  end
 
-  SETUP           = SETUP_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", POSTGRESQL_TIMEOUT).sub("    __CRSQL_EXECUTE__", POSTGRESQL_EXECUTE + "\n\n")
-  CONTROL_TIMEOUT = POSTGRESQL_TIMEOUT.gsub("PostgreSQL's", "database's")
-  SQLITE_SETUP    = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT)
-    .sub("    def transaction(&)\n      context = @transaction || @db\n      context.transaction do |transaction|\n        yield Queries.new(transaction, statement_timeout: statement_timeout, observer: observer, cancellation: cancellation)\n      end\n    end\n", RuntimeControl::SQLITE_TRANSACTION_ENTRY)
-    .sub("    __CRSQL_EXECUTE__", RuntimeControl::SQLITE_TRANSACTION + RuntimeControl::SQLITE_EXECUTE)
-  MYSQL_SETUP = CONTROL_TEMPLATE.sub("      __CRSQL_TIMEOUT_SETUP__", CONTROL_TIMEOUT).sub("    __CRSQL_EXECUTE__", MYSQL_BYTES + RuntimeControl::MYSQL_EXECUTE)
+  SETUP        = build_setup(DEFAULT_TRANSACTION, POSTGRESQL_EXECUTE + "\n\n", cancellation: false, timeout_owner: "PostgreSQL's")
+  MYSQL_SETUP  = build_setup(DEFAULT_TRANSACTION, MYSQL_BYTES + RuntimeControl::MYSQL_EXECUTE, cancellation: true, timeout_owner: "database's")
+  SQLITE_SETUP = build_setup(RuntimeControl::SQLITE_TRANSACTION_ENTRY, RuntimeControl::SQLITE_TRANSACTION + RuntimeControl::SQLITE_EXECUTE, cancellation: true, timeout_owner: "database's")
 end

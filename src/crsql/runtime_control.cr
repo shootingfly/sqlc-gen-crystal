@@ -1,4 +1,8 @@
 module CrSQL::RuntimeControl
+  TYPE_NAMES        = %w(CancellationToken QueryCancelled QueryTimeout)
+  SQLITE_TYPE_NAMES = %w(SQLite3 LibSQLite3 SQLiteControlState)
+  MYSQL_TYPE_NAMES  = %w(MySql QueryCancellationError MySQLQueryControl)
+
   COMMON        = {{ read_file("#{__DIR__}/runtime/query_control.cr") }}
   SQLITE_STATE  = {{ read_file("#{__DIR__}/runtime/sqlite_control_state.cr") }}
   SQLITE_DRIVER = {{ read_file("#{__DIR__}/runtime/sqlite_control.cr") }}
