@@ -37,7 +37,14 @@ module CrSQL
       end
       @outputs = @sections.flat_map { |section| section.entries.map(&.output) }
       raise Error.new("No crsql codegen entry found in #{path}") if outputs.empty?
-      raise Error.new("Multiple crsql entries target the same generated file in #{path}") unless outputs.uniq.size == outputs.size
+      seen = {} of String => String
+      outputs.each do |output|
+        identity = output_identity(output)
+        if previous = seen[identity]?
+          raise Error.new("Multiple crsql entries target the same generated file in #{path}: #{previous.inspect} and #{output.inspect}")
+        end
+        seen[identity] = output
+      end
     end
 
     def stage(temporary : String) : Tuple(YAML::Any, Array(StagedOutput))
@@ -71,6 +78,19 @@ module CrSQL
       {document, generated}
     rescue ex : TypeCastError | KeyError
       raise Error.new("Invalid configuration #{path}: #{ex.message}")
+    end
+
+    private def output_identity(path : String) : String
+      File.realpath(path)
+    rescue ex : File::NotFoundError
+      # The output file and some of its parent directories may not exist yet.
+      directory = File.dirname(path)
+      raise ex if directory == path
+      parent = output_identity(directory)
+      if target = File.readlink?(path)
+        return output_identity(Path[target].absolute? ? target : File.join(parent, target))
+      end
+      File.join(parent, File.basename(path))
     end
   end
 end

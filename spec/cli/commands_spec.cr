@@ -426,6 +426,46 @@ describe "crsql check" do
     end
   end
 
+  it "rejects outputs under aliased directories before creating the generated files" do
+    with_project do |directory|
+      crsql(["init", "--engine", "sqlite"], directory)[0].should eq(0)
+      Dir.mkdir(File.join(directory, "real"))
+      File.symlink("real", File.join(directory, "alias"))
+      path = File.join(directory, "sqlc.yaml")
+      config = File.read(path).sub("out: src/db", "out: real/generated")
+      File.write(path, config + "      - plugin: crystal\n        out: alias/generated\n        options: {module: App::Alternate}\n")
+
+      before = project_snapshot(directory)
+      %w(generate check).each do |command|
+        result = crsql([command], directory)
+        result[0].should eq(1)
+        result[1].should be_empty
+        result[2].should contain("same generated file")
+        result[2].should contain("real/generated/queries.cr")
+        result[2].should contain("alias/generated/queries.cr")
+        project_snapshot(directory).should eq(before)
+      end
+    end
+  end
+
+  it "rejects a generated file symlink to another output whose file has not been created" do
+    with_project do |directory|
+      crsql(["init"], directory)[0].should eq(0)
+      Dir.mkdir_p(File.join(directory, "src/db"))
+      Dir.mkdir(File.join(directory, "src/linked"))
+      File.symlink("../db/queries.cr", File.join(directory, "src/linked/queries.cr"))
+      path = File.join(directory, "sqlc.yaml")
+      File.write(path, File.read(path) + "      - plugin: crystal\n        out: src/linked\n")
+
+      %w(generate check).each do |command|
+        result = crsql([command], directory)
+        result[0].should eq(1)
+        result[2].should contain("same generated file")
+        File.exists?(File.join(directory, "src/db/queries.cr")).should be_false
+      end
+    end
+  end
+
   it "reports invalid source path types as configuration errors" do
     with_project do |directory|
       crsql(["init"], directory)[0].should eq(0)

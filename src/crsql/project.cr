@@ -91,43 +91,24 @@ module CrSQL
 
     def generate(file : String?) : Int32
       config = ProjectConfig.load(config_path(file))
-      outputs = config.outputs
-      sqlc = Process.find_executable("sqlc") || raise Error.new("sqlc was not found. Install it from https://docs.sqlc.dev/en/latest/overview/install.html")
-      crystal = Process.find_executable("crystal") || raise Error.new("crystal was not found; it is required to format generated code")
-      bin_directory = File.dirname(File.expand_path(@executable))
-      env = {"PATH" => bin_directory + Process::PATH_DELIMITER + (ENV["PATH"]? || "")}
-      status = Process.run(sqlc, ["generate", "--file", config.path], env: env, chdir: config.directory, output: @output, error: @error)
-      return status.exit_code unless status.success?
-      outputs.each do |output|
-        raise Error.new("Expected generated file was not found: #{output}") unless File.file?(output)
-      end
-      status = Process.run(crystal, ["tool", "format"] + outputs, output: @output, error: @error)
+      generation = Generation.new(config.directory, @executable, @output, @error)
+      status = generation.generate(config.path, config.outputs)
       @output.puts "Generated Crystal queries." if status.success?
       status.exit_code
     end
 
     def check(file : String?) : Int32
       config = ProjectConfig.load(config_path(file))
-      sqlc = Process.find_executable("sqlc") || raise Error.new("sqlc was not found. Install it from https://docs.sqlc.dev/en/latest/overview/install.html")
-      crystal = Process.find_executable("crystal") || raise Error.new("crystal was not found; it is required to format generated code")
-      bin_directory = File.dirname(File.expand_path(@executable))
-      env = {"PATH" => bin_directory + Process::PATH_DELIMITER + (ENV["PATH"]? || "")}
+      generation = Generation.new(config.directory, @executable, @output, @error)
       temporary = File.tempname("crsql-check-")
       Dir.mkdir(temporary, 0o700)
       begin
         document, staged = config.stage(temporary)
         temporary_config = File.join(temporary, "sqlc.yaml")
         File.write(temporary_config, document.to_yaml)
-        status = Process.run(sqlc, ["compile", "--file", temporary_config], env: env, chdir: config.directory, output: @output, error: @error)
+        status = generation.compile(temporary_config)
         return status.exit_code unless status.success?
-        status = Process.run(sqlc, ["generate", "--file", temporary_config], env: env, chdir: config.directory, output: @output, error: @error)
-        return status.exit_code unless status.success?
-        candidates = staged.map(&.candidate)
-        candidates.each do |candidate|
-          raise Error.new("Expected generated file was not found: #{candidate}") unless File.file?(candidate)
-        end
-        # Match generate's formatting before comparing, including for missing files.
-        status = Process.run(crystal, ["tool", "format"] + candidates, output: IO::Memory.new, error: @error)
+        status = generation.generate(temporary_config, staged.map(&.candidate), format_output: Process::Redirect::Close)
         return status.exit_code unless status.success?
         stale = false
         staged.each do |entry|
@@ -144,6 +125,36 @@ module CrSQL
         0
       ensure
         FileUtils.rm_rf(temporary)
+      end
+    end
+
+    private class Generation
+      @sqlc : String
+      @crystal : String
+      @env : Hash(String, String)
+
+      def initialize(@directory : String, executable : String, @output : IO, @error : IO)
+        @sqlc = Process.find_executable("sqlc") || raise Error.new("sqlc was not found. Install it from https://docs.sqlc.dev/en/latest/overview/install.html")
+        @crystal = Process.find_executable("crystal") || raise Error.new("crystal was not found; it is required to format generated code")
+        bin_directory = File.dirname(File.expand_path(executable))
+        @env = {"PATH" => bin_directory + Process::PATH_DELIMITER + (ENV["PATH"]? || "")}
+      end
+
+      def compile(path : String) : Process::Status
+        run_sqlc("compile", path)
+      end
+
+      def generate(path : String, outputs : Array(String), *, format_output : Process::Stdio = @output) : Process::Status
+        status = run_sqlc("generate", path)
+        return status unless status.success?
+        outputs.each do |output|
+          raise Error.new("Expected generated file was not found: #{output}") unless File.file?(output)
+        end
+        Process.run(@crystal, ["tool", "format"] + outputs, output: format_output, error: @error)
+      end
+
+      private def run_sqlc(command : String, path : String) : Process::Status
+        Process.run(@sqlc, [command, "--file", path], env: @env, chdir: @directory, output: @output, error: @error)
       end
     end
 
