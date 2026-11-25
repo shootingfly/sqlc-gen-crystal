@@ -1,14 +1,13 @@
 module CrSQL
   private class QueryMethodEmitter
     record Row, type : String, result_set : String, reads : String
-    record Invocation, setup : String, statement : String, arguments : String
     private record Variant, name : String, return_type : String, operation : String, streaming : Bool = false, projection : String = ""
 
     def initialize(@io : IO, @query : Protocol::Query, @command : QueryCommand, @name : String, @row : Row?,
                    *, @execution : String, @executor : String, @emit_sql_as_comment : Bool)
     end
 
-    def emit_ordinary(signature : String, call : Invocation, params_type : String?, param_names : Array(String), *, unsigned : Bool)
+    def emit_ordinary(signature : String, call : QueryBindings::Invocation, params_type : String?, param_names : Array(String), *, unsigned : Bool)
       variants = variants(unsigned)
       if params_type
         arguments = param_names.map { |name| "#{name}: params.#{name}" }.join(", ")
@@ -23,7 +22,7 @@ module CrSQL
       end
     end
 
-    def emit_batch(params_type : String, call : Invocation)
+    def emit_batch(params_type : String, call : QueryBindings::Invocation)
       signature = "items : Enumerable(#{params_type})"
       setup = call.setup.empty? ? "" : call.setup.gsub(/^/m, "  ")
       variants.each do |variant|

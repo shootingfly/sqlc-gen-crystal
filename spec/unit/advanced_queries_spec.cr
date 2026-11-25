@@ -32,6 +32,23 @@ describe "advanced query generation" do
     expect_raises(CrSQL::Error, /Unknown parameter/) { generated_source(dynamic_request("SELECT $1,$2,$3")) }
   end
 
+  it "reports an out-of-range placeholder with the query context" do
+    expect_raises(CrSQL::Error, "advanced.sql: query FindUsers: Parameter $2147483648 is out of range") do
+      generated_source(dynamic_request("SELECT $1, $2, $2147483648"))
+    end
+    expect_raises(CrSQL::Error, "copy.sql: query CopyUsers: Parameter $2147483648 is out of range") do
+      generated_source(request_with("[#{copy_request("INSERT INTO users (id, name) VALUES ($2147483648, $1)")}]"))
+    end
+  end
+
+  it "binds in parameter order while preserving reordered and repeated placeholder occurrences" do
+    request = JSON.parse(dynamic_request("SELECT $2, $1, $2"))
+    request["queries"][0]["params"].as_a.reverse!
+    source = generated_source(request.to_json)
+    source.should match(/\.concat\(__crsql_dynamic_value_0\)\n\s+__crsql_dynamic_slot_2 = [^\n]+\n\s+__crsql_dynamic_args\.push\(__crsql_dynamic_value_1\)/)
+    source.scan(/__crsql_dynamic_io << '\$' << \(?__crsql_dynamic_slot_(\d)/).map(&.[1]).should eq(%w(2 1 2 2 1 2))
+  end
+
   it "avoids shadowing parameters that use the generated local prefix" do
     request = JSON.parse(dynamic_request)
     request["queries"][0]["params"][1]["column"].as_h["name"] = JSON::Any.new("__crsql_dynamic_sql")
