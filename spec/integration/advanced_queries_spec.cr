@@ -17,8 +17,12 @@ end
 private class BrokenCopySource
   include Enumerable(Example::Store::CopyAuthorsParams)
 
+  def initialize(@bio : String? = nil)
+  end
+
   def each(&)
-    yield Example::Store::CopyAuthorsParams.new("Discarded", nil)
+    yield Example::Store::CopyAuthorsParams.new("Discarded", @bio)
+    yield Example::Store::CopyAuthorsParams.new("Also discarded", nil)
     raise ArgumentError.new("input failed")
   end
 end
@@ -123,6 +127,17 @@ describe "advanced generated queries" do
     end
   end
 
+  it "imports across multiple batches, including a large row and the final partial batch" do
+    with_advanced_store do |queries, _, _|
+      chunk = "世界\t\\\r\n" * 120
+      values = Array.new(40) { |index| Example::Store::CopyAuthorsParams.new("row #{index}", chunk) }
+      values.insert(21, Example::Store::CopyAuthorsParams.new("\\.", chunk * 32))
+      values << Example::Store::CopyAuthorsParams.new("tail", nil)
+      queries.copy_authors(values.each).should eq(values.size.to_i64)
+      queries.list_authors.map { |row| {row.name, row.bio} }.should eq(values.map { |item| {item.name, item.bio} })
+    end
+  end
+
   it "runs COPY on a pool and a standalone connection and rolls back source failures" do
     url = ENV["DATABASE_URL"]
     url += (url.includes?('?') ? "&" : "?") + "max_pool_size=1&checkout_timeout=2"
@@ -151,7 +166,7 @@ describe "advanced generated queries" do
   it "rolls back COPY on source or server errors and releases its savepoint and result" do
     with_advanced_store do |queries, _, _|
       queries.create_author(name: "Keep", bio: nil)
-      expect_raises(ArgumentError, "input failed") { queries.copy_authors(BrokenCopySource.new) }
+      expect_raises(ArgumentError, "input failed") { queries.copy_authors(BrokenCopySource.new("x" * 20_000)) }
       queries.list_authors.map(&.name).should eq(["Keep"])
       expect_raises(PQ::PQError) { queries.copy_authors([Example::Store::CopyAuthorsParams.new("bad\u0000text", nil)]) }
       queries.count_authors.total.should eq(1)

@@ -515,6 +515,23 @@ module Example::TypedStore
       PG::Decoders::IntervalDecoder.new.decode(input, size, oid)
     end
 
+    private def __crsql_write_copy(writer : PG::CopyResult, items : Enumerable, &)
+      buffer = IO::Memory.new
+      items.each do |item|
+        yield buffer, item
+        if buffer.size >= 16_384
+          writer.write(buffer.to_slice)
+          # Don't retain an unusually large row's buffer for the rest of the import.
+          if buffer.size > 32_768
+            buffer = IO::Memory.new
+          else
+            buffer.clear
+          end
+        end
+      end
+      writer.write(buffer.to_slice) unless buffer.empty?
+    end
+
     private def __crsql_copy_field(io : IO, value : Nil)
       io << "\\N"
     end
@@ -872,34 +889,31 @@ module Example::TypedStore
           __crsql_execute(transactional: true) do |__crsql_executor|
             __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"typed_records\" (\"external_id\", \"parent_id\", \"status\", \"optional_status\", \"statuses\", \"audit_status\", \"raw_status\", \"amount\", \"optional_amount\", \"payload\", \"numbers\", \"email\") FROM STDIN")
             begin
-              items.each do |__crsql_item|
-                __crsql_line = String.build do |__crsql_io|
-                  __crsql_copy_field(__crsql_io, ::Example::ExternalIdConverter.to_db(__crsql_item.external_id))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.parent_id, ::Example::IdentifierConverter))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.status.to_db)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.optional_status.try(&.to_db))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_enum_values(__crsql_item.statuses))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.audit_status.to_db)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.raw_status)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, ::Example::DecimalConverter.to_db(__crsql_item.amount))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.optional_amount, ::Example::DecimalConverter))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.payload, ::Example::DocumentConverter))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.numbers, ::Example::NumberListConverter))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.email, ::Example::EmailConverter))
-                  __crsql_io << '\n'
-                end
-                __crsql_writer << __crsql_line
+              __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|
+                __crsql_copy_field(__crsql_io, ::Example::ExternalIdConverter.to_db(__crsql_item.external_id))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.parent_id, ::Example::IdentifierConverter))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.status.to_db)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.optional_status.try(&.to_db))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_enum_values(__crsql_item.statuses))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.audit_status.to_db)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.raw_status)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, ::Example::DecimalConverter.to_db(__crsql_item.amount))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.optional_amount, ::Example::DecimalConverter))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.payload, ::Example::DocumentConverter))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.numbers, ::Example::NumberListConverter))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.email, ::Example::EmailConverter))
+                __crsql_io << '\n'
               end
               __crsql_writer.__crsql_finish
             ensure

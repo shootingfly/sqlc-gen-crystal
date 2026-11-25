@@ -1174,6 +1174,23 @@ module Example::Store
       value.to_db
     end
 
+    private def __crsql_write_copy(writer : PG::CopyResult, items : Enumerable, &)
+      buffer = IO::Memory.new
+      items.each do |item|
+        yield buffer, item
+        if buffer.size >= 16_384
+          writer.write(buffer.to_slice)
+          # Don't retain an unusually large row's buffer for the rest of the import.
+          if buffer.size > 32_768
+            buffer = IO::Memory.new
+          else
+            buffer.clear
+          end
+        end
+      end
+      writer.write(buffer.to_slice) unless buffer.empty?
+    end
+
     private def __crsql_copy_field(io : IO, value : Nil)
       io << "\\N"
     end
@@ -3041,14 +3058,11 @@ module Example::Store
           __crsql_execute(transactional: true) do |__crsql_executor|
             __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"authors\" (\"name\", \"bio\") FROM STDIN")
             begin
-              items.each do |__crsql_item|
-                __crsql_line = String.build do |__crsql_io|
-                  __crsql_copy_field(__crsql_io, __crsql_item.name)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.bio)
-                  __crsql_io << '\n'
-                end
-                __crsql_writer << __crsql_line
+              __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|
+                __crsql_copy_field(__crsql_io, __crsql_item.name)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.bio)
+                __crsql_io << '\n'
               end
               __crsql_writer.__crsql_finish
             ensure
@@ -3076,32 +3090,29 @@ module Example::Store
           __crsql_execute(transactional: true) do |__crsql_executor|
             __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"array_samples\" (\"id\", \"matrix\", \"cube\", \"statuses\", \"uuids\", \"data\", \"payload\", \"amount\", \"duration\", \"moment\", \"enabled\") FROM STDIN")
             begin
-              items.each do |__crsql_item|
-                __crsql_line = String.build do |__crsql_io|
-                  __crsql_copy_field(__crsql_io, __crsql_item.id)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.matrix)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.cube)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_enum_values(__crsql_item.statuses))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.uuids)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.data)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.payload.try(&.to_json))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.amount)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.duration)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.moment)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.enabled)
-                  __crsql_io << '\n'
-                end
-                __crsql_writer << __crsql_line
+              __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|
+                __crsql_copy_field(__crsql_io, __crsql_item.id)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.matrix)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.cube)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_enum_values(__crsql_item.statuses))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.uuids)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.data)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.payload.try(&.to_json))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.amount)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.duration)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.moment)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.enabled)
+                __crsql_io << '\n'
               end
               __crsql_writer.__crsql_finish
             ensure
@@ -3433,28 +3444,25 @@ module Example::Store
           __crsql_execute(transactional: true) do |__crsql_executor|
             __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy("COPY \"public\".\"common_values\" (\"id\", \"clock\", \"zoned_clock\", \"clocks\", \"zoned_clocks\", \"documents\", \"binary_documents\", \"binaries\", \"durations\") FROM STDIN")
             begin
-              items.each do |__crsql_item|
-                __crsql_line = String.build do |__crsql_io|
-                  __crsql_copy_field(__crsql_io, __crsql_item.id)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, TimeOfDay.to_db(__crsql_item.clock))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.zoned_clock, TimeWithZone))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.clocks))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.zoned_clocks))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.documents))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.binary_documents))
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_item.binaries)
-                  __crsql_io << '\t'
-                  __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.durations))
-                  __crsql_io << '\n'
-                end
-                __crsql_writer << __crsql_line
+              __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|
+                __crsql_copy_field(__crsql_io, __crsql_item.id)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, TimeOfDay.to_db(__crsql_item.clock))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_to_db(__crsql_item.zoned_clock, TimeWithZone))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.clocks))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.zoned_clocks))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.documents))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.binary_documents))
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_item.binaries)
+                __crsql_io << '\t'
+                __crsql_copy_field(__crsql_io, __crsql_array_bind(__crsql_item.durations))
+                __crsql_io << '\n'
               end
               __crsql_writer.__crsql_finish
             ensure

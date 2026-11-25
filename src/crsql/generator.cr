@@ -326,14 +326,12 @@ module CrSQL
       execution = String.build do |body|
         body << "      __crsql_execute(transactional: true) do |__crsql_executor|\n"
         body << "        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy(#{plan.statement.inspect})\n"
-        body << "        begin\n          items.each do |__crsql_item|\n"
-        body << "            __crsql_line = String.build do |__crsql_io|\n"
+        body << "        begin\n          __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|\n"
         values.each_with_index do |value, index|
-          body << "              __crsql_io << '\\t'\n" if index > 0
-          body << "              __crsql_copy_field(__crsql_io, #{value})\n"
+          body << "            __crsql_io << '\\t'\n" if index > 0
+          body << "            __crsql_copy_field(__crsql_io, #{value})\n"
         end
-        body << "              __crsql_io << '\\n'\n            end\n"
-        body << "            __crsql_writer << __crsql_line\n          end\n"
+        body << "            __crsql_io << '\\n'\n          end\n"
         body << "          __crsql_writer.__crsql_finish\n        ensure\n          __crsql_writer.close\n        end\n"
         body << "      end\n"
       end
@@ -367,6 +365,23 @@ module CrSQL
 
     private def emit_copy_helpers(io)
       io << <<-'CRYSTAL'
+          private def __crsql_write_copy(writer : PG::CopyResult, items : Enumerable, &)
+            buffer = IO::Memory.new
+            items.each do |item|
+              yield buffer, item
+              if buffer.size >= 16_384
+                writer.write(buffer.to_slice)
+                # Don't retain an unusually large row's buffer for the rest of the import.
+                if buffer.size > 32_768
+                  buffer = IO::Memory.new
+                else
+                  buffer.clear
+                end
+              end
+            end
+            writer.write(buffer.to_slice) unless buffer.empty?
+          end
+
           private def __crsql_copy_field(io : IO, value : Nil)
             io << "\\N"
           end

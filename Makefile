@@ -40,6 +40,8 @@ benchmark-runtime:
 	bin/crsql-mysql-command-benchmark
 	crystal build benchmarks/list_parameters.cr --release -o bin/crsql-list-parameters-benchmark
 	bin/crsql-list-parameters-benchmark
+	crystal build benchmarks/postgresql_copy.cr --release -o bin/crsql-postgresql-copy-benchmark
+	bin/crsql-postgresql-copy-benchmark
 
 clean:
-	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark bin/crsql-mysql-runtime-benchmark bin/crsql-sqlite-runtime-benchmark bin/crsql-mysql-command-benchmark bin/crsql-list-parameters-benchmark
+	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark bin/crsql-mysql-runtime-benchmark bin/crsql-sqlite-runtime-benchmark bin/crsql-mysql-command-benchmark bin/crsql-list-parameters-benchmark bin/crsql-postgresql-copy-benchmark
