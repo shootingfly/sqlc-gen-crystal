@@ -2,6 +2,7 @@ require "./spec_helper"
 
 private class PacketWire < IO
   getter written = IO::Memory.new
+  getter write_sizes = [] of Int32
   @closed = false
 
   def initialize(@fail_after : Int32? = nil)
@@ -13,8 +14,13 @@ private class PacketWire < IO
 
   def write(slice : Bytes) : Nil
     raise IO::Error.new("closed test transport") if @closed
-    if (limit = @fail_after) && written.size >= limit
-      raise IO::Error.new("test write interrupted")
+    write_sizes << slice.size
+    if limit = @fail_after
+      available = Math.max(limit - written.size, 0)
+      if slice.size > available
+        written.write(slice[0, available])
+        raise IO::Error.new("test write interrupted")
+      end
     end
     written.write(slice)
   end
@@ -39,6 +45,46 @@ end
 
 describe "MySQL physical packet framing" do
   maximum = MySql::Connection::CRSQL_PACKET_PAYLOAD
+
+  it "coalesces tiny frames in the original staging buffer" do
+    {0, 1, 32, 60}.each do |size|
+      wire = PacketWire.new
+      connection = MySql::Connection.new(crsql_packet_test: wire, packet_size: 1024)
+      payload = Bytes.new(size) { |index| (index % 251).to_u8 }
+      connection.write_packet(255) { |packet| packet.write(payload) }
+      wire.write_sizes.should eq([size + 4])
+      wire.written.to_slice[0, 4].should eq(Bytes[(size & 255).to_u8, ((size >> 8) & 255).to_u8, 0, 255])
+      wire.written.to_slice[4, size].should eq(payload)
+      connection.__crsql_packet_sequence.should eq(0_u8)
+    end
+  end
+
+  it "preserves ordinary framing for full and large staging buffers" do
+    {61, 64, 1024, 4096}.each do |size|
+      wire = PacketWire.new
+      connection = MySql::Connection.new(crsql_packet_test: wire, packet_size: size)
+      payload = Bytes.new(size, 42_u8)
+      connection.write_packet { |packet| packet.write(payload) }
+      wire.write_sizes.should eq([4, size])
+      wire.written.to_slice[4, size].should eq(payload)
+    end
+  end
+
+  it "completes local encoding before sending and remains usable after an encoding error" do
+    wire = PacketWire.new
+    connection = MySql::Connection.new(crsql_packet_test: wire)
+    expect_raises(ArgumentError, "invalid local value") do
+      connection.write_packet do |packet|
+        packet.write_byte(1_u8)
+        raise ArgumentError.new("invalid local value")
+      end
+    end
+    wire.written.size.should eq(0)
+    wire.write_sizes.should be_empty
+    connection.closed?.should be_false
+    connection.write_packet { |packet| packet.write_byte(42_u8) }
+    wire.written.to_slice.should eq(Bytes[1, 0, 0, 0, 42])
+  end
 
   {maximum - 1, maximum, maximum + 1, 2 * maximum}.each do |size|
     it "writes and reads #{size} payload bytes with correct continuation and termination" do

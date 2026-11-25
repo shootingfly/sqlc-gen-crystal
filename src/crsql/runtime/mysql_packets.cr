@@ -10,7 +10,7 @@ class MySql::Connection
     raise DB::Error.new("MySQL connection is closed") if closed?
     # Complete encoding and validation before sending even the first header.
     # A rejected local value must leave the connection usable.
-    content = IO::Memory.new
+    content = IO::Memory.new(64)
     yield WritePacket.new(content, self)
     payload = content.to_slice
     if payload.size > __crsql_max_packet_size
@@ -19,20 +19,34 @@ class MySql::Connection
     sequence = seq.to_u8!
     offset = 0
     begin
-      loop do
-        length = Math.min(payload.size - offset, CRSQL_PACKET_PAYLOAD)
-        header = StaticArray[
-          (length & 0xff).to_u8,
-          ((length >> 8) & 0xff).to_u8,
-          ((length >> 16) & 0xff).to_u8,
-          sequence,
-        ]
-        @socket.write(header.to_slice)
-        @socket.write(payload[offset, length])
+      if payload.size <= 60
+        # Fit the header in the original staging buffer. A bounded overlapping
+        # move avoids a second transport write without growing the allocation.
+        content.write_bytes(0_u32)
+        frame = content.to_slice
+        frame.to_unsafe.move_to(frame.to_unsafe + 4, payload.size)
+        frame[0] = (payload.size & 0xff).to_u8
+        frame[1] = ((payload.size >> 8) & 0xff).to_u8
+        frame[2] = ((payload.size >> 16) & 0xff).to_u8
+        frame[3] = sequence
+        @socket.write(frame)
         sequence &+= 1_u8
-        offset += length
-        # An exact multiple requires a final empty packet.
-        break if length < CRSQL_PACKET_PAYLOAD
+      else
+        loop do
+          length = Math.min(payload.size - offset, CRSQL_PACKET_PAYLOAD)
+          header = StaticArray[
+            (length & 0xff).to_u8,
+            ((length >> 8) & 0xff).to_u8,
+            ((length >> 16) & 0xff).to_u8,
+            sequence,
+          ]
+          @socket.write(header.to_slice)
+          @socket.write(payload[offset, length])
+          sequence &+= 1_u8
+          offset += length
+          # An exact multiple requires a final empty packet.
+          break if length < CRSQL_PACKET_PAYLOAD
+        end
       end
       @socket.flush
       @__crsql_packet_sequence = sequence
