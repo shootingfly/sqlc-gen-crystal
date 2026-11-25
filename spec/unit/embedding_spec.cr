@@ -33,6 +33,24 @@ describe "embedded records" do
     source.should contain("UsersRow.new(__value_0.not_nil!, __value_1)")
   end
 
+  it "uses distinct readers when renamed table types normalize to the same method name" do
+    request = JSON.parse(embedding_request)
+    request.as_h["plugin_options"] = JSON::Any.new(Base64.strict_encode({
+      rename: {users_row: "HTTPRow", teams_row: "HttpRow"},
+    }.to_json))
+    schema = request["catalog"]["schemas"][0]
+    team = JSON.parse(schema["tables"][0].to_json)
+    team["rel"].as_h["name"] = JSON::Any.new("teams")
+    schema["tables"].as_a << team
+    columns = request["queries"][0]["columns"].as_a
+    columns << JSON.parse(%({"name":"teams","type":{"name":""},"embed_table":{"name":"teams"}}))
+
+    source = generated_source(request.to_json)
+    source.should contain("private def __crsql_read_http_row(rs : DB::ResultSet) : HTTPRow?")
+    source.should contain("private def __crsql_read_http_row_2(rs : DB::ResultSet) : HttpRow?")
+    source.should contain("ListNestedRow.new(__crsql_read_http_row(__sqlc_rs), __crsql_read_http_row_2(__sqlc_rs))")
+  end
+
   it "keeps flat query models separate by default while reusing nested table models" do
     request = JSON.parse(embedding_request)
     request["queries"].as_a << JSON.parse({name: "ListUsers", cmd: ":many", text: "SELECT id, name FROM users",

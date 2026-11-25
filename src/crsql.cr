@@ -15,6 +15,7 @@ require "./crsql/runtime_queries"
 require "./crsql/mysql_runtime"
 require "./crsql/postgresql_runtime"
 require "./crsql/sql"
+require "./crsql/model_emitter"
 require "./crsql/generator"
 
 module CrSQL
