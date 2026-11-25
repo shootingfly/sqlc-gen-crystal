@@ -159,66 +159,39 @@ module CrSQL
       while param_names.includes?(result_set)
         result_set += "_"
       end
-      columns = query.columns.map { |column| models.result_column(column, result_set) }
       if command.returns_rows?
+        columns = query.columns.map { |column| models.result_column(column, result_set) }
         fields = @naming.fields(query.columns.map(&.name), "column")
         row_type = models.query_row(query, method_name, fields, columns.map(&.type))
+        row = QueryMethodEmitter::Row.new(row_type, result_set, columns.join(", ", &.read))
       end
-      reads = columns.join(", ", &.read)
 
       constant = "#{method_name.upcase}_SQL"
       queries << "    #{constant} = #{query.text.inspect}\n\n"
-      signature = params.empty? ? "" : "*, " + param_names.zip(param_types).map { |name, type| "#{name} : #{type}" }.join(", ")
+      local_names = command.batch? || command.copy_from? ? [] of String : param_names
       executor = "__crsql_executor"
-      while param_names.includes?(executor)
+      while local_names.includes?(executor)
         executor += "_"
       end
       if command.requires_parameter_record? || (@options.emit_params_struct && !params.empty?)
         params_type = models.parameter_record(method_name, params, param_names, param_types)
       end
+      execution = command.copy_from? ? "__crsql_execute(transactional: true)" : execution_call(query, models, unsigned: unsigned)
+      methods = QueryMethodEmitter.new(queries, query, command, method_name, row,
+        execution: execution, executor: executor, emit_sql_as_comment: @options.emit_sql_as_comment)
       if command.copy_from?
-        emit_copy_method(queries, query, method_name, params_type.not_nil!, params, param_names)
+        emit_copy_method(methods, query, params_type.not_nil!, params, param_names)
         return
       end
-      execution = execution_call(query, models)
+
+      values = command.batch? ? param_names.map { |name| "__crsql_item.#{name}" } : param_names
+      setup, statement, arguments = query_arguments(query, params, values, constant, local_names)
+      call = QueryMethodEmitter::Invocation.new(setup, statement, arguments)
       if command.batch?
-        emit_batch_methods(queries, query, command, method_name, params_type.not_nil!, params, param_names, row_type, constant, reads, result_set, execution)
-        return
-      end
-      if params_type
-        emit_params_overloads(queries, query, command, method_name, params_type, param_names, row_type, unsigned)
-      end
-      setup, statement, arguments = query_arguments(query, params, param_names, constant, param_names)
-      case command
-      when .one?
-        row_type = row_type.not_nil!
-        emit_row_method(queries, query, method_name, signature, row_type, "query_one", statement, arguments, reads, result_set, row_type, setup, executor, execution)
-        emit_row_method(queries, query, "#{method_name}?", signature, "#{row_type}?", "query_one?", statement, arguments, reads, result_set, row_type, setup, executor, execution)
-      when .many?
-        row_type = row_type.not_nil!
-        emit_row_method(queries, query, method_name, signature, "Array(#{row_type})", "query_all", statement, arguments, reads, result_set, row_type, setup, executor, execution)
-        block_signature = signature.empty? ? "&" : "#{signature}, &"
-        emit_observed_method(queries, query, method_name, block_signature, "Nil") do |body|
-          body << setup
-          body << "      #{execution} do |#{executor}|\n"
-          body << "        #{executor}.query_each(#{statement}#{arguments}) do |#{result_set}|\n"
-          body << "          yield #{row_type}.new(#{reads})\n        end\n        nil\n      end\n"
-        end
-      when .execution?
-        return_type = method_result_type(command, row_type, unsigned)
-        emit_observed_method(queries, query, method_name, signature, return_type) do |body|
-          body << setup
-          body << "      #{execution} do |#{executor}|\n"
-          action = unsigned ? "as(MySql::Connection).__crsql_exec_unsigned" : "exec"
-          body << "        #{executor}.#{action}(#{statement}#{arguments})"
-          body << ".rows_affected" if command.exec_rows?
-          body << ".last_insert_id" if command.exec_last_id?
-          body << "\n"
-          body << "        nil\n" if command.exec?
-          body << "      end\n"
-        end
+        methods.emit_batch(params_type.not_nil!, call)
       else
-        raise Error.new("Unsupported ordinary query annotation #{query.cmd.inspect}")
+        signature = params.empty? ? "" : "*, " + param_names.zip(param_types).map { |name, type| "#{name} : #{type}" }.join(", ")
+        methods.emit_ordinary(signature, call, params_type, param_names, unsigned: unsigned)
       end
     end
 
@@ -226,19 +199,7 @@ module CrSQL
       @request.settings.engine == "mysql" && @options.mysql_unsigned_insert_ids.includes?(query.name)
     end
 
-    private def method_result_type(command : QueryCommand, row_type : String?, unsigned = false) : String
-      case command
-      in .one?, .batch_one?       then row_type.not_nil!
-      in .many?, .batch_many?     then "Array(#{row_type.not_nil!})"
-      in .exec_last_id?           then unsigned ? "UInt64" : "Int64"
-      in .exec_result?            then unsigned ? "MySql::UnsignedExecResult" : "DB::ExecResult"
-      in .batch_exec?             then "DB::ExecResult"
-      in .exec_rows?, .copy_from? then "Int64"
-      in .exec?                   then "Nil"
-      end
-    end
-
-    private def execution_call(query, models : ModelEmitter)
+    private def execution_call(query, models : ModelEmitter, *, unsigned : Bool)
       return "__crsql_execute" unless @request.settings.engine == "mysql"
       columns = query.columns + query.params.map(&.column)
       temporal = columns.any? do |column|
@@ -248,48 +209,10 @@ module CrSQL
           %w(date datetime timestamp).includes?(column.type.name.downcase)
         end
       end
-      "__crsql_execute(read_only: #{SQL.read_only?(query.text)}#{temporal ? ", temporal: true" : ""}#{unsigned_insert_id?(query) ? ", unsigned_insert_id: true" : ""})"
+      "__crsql_execute(read_only: #{SQL.read_only?(query.text)}#{temporal ? ", temporal: true" : ""}#{unsigned ? ", unsigned_insert_id: true" : ""})"
     end
 
-    private def emit_observed_method(io, query, name, signature, return_type, &)
-      emit_query_doc(io, query)
-      io << "    def #{name}(#{signature}) : #{return_type}\n"
-      io << "      __crsql_observe(#{query.name.inspect}) do\n"
-      body = String.build { |buffer| yield buffer }
-      io << body.gsub(/^/m, "  ")
-      io << "      end\n    end\n\n"
-    end
-
-    private def emit_params_overloads(io, query, command : QueryCommand, method_name, params_type, names, row_type, unsigned)
-      arguments = names.map { |name| "#{name}: params.#{name}" }.join(", ")
-      return_type = method_result_type(command, row_type, unsigned)
-      emit_query_doc(io, query)
-      io << "    def #{method_name}(params : #{params_type}) : #{return_type}\n"
-      io << "      self.#{method_name}(#{arguments})\n    end\n\n"
-      if command.one?
-        emit_query_doc(io, query)
-        io << "    def #{method_name}?(params : #{params_type}) : #{row_type}?\n"
-        io << "      self.#{method_name}?(#{arguments})\n    end\n\n"
-      elsif command.many?
-        emit_query_doc(io, query)
-        io << "    def #{method_name}(params : #{params_type}, &) : Nil\n"
-        io << "      self.#{method_name}(#{arguments}) do |row|\n        yield row\n      end\n    end\n\n"
-      end
-    end
-
-    private def emit_query_doc(io, query)
-      query.comments.each do |comment|
-        comment.gsub("\r\n", "\n").gsub('\r', '\n').each_line { |line| io << "    # #{line}\n" }
-      end
-      io << "    # Source: #{query.filename.inspect}\n" unless query.filename.empty?
-      if @options.emit_sql_as_comment
-        io << "    #\n    # ```sql\n"
-        query.text.gsub("\r\n", "\n").gsub('\r', '\n').each_line { |line| io << "    # #{line}\n" }
-        io << "    # ```\n"
-      end
-    end
-
-    private def emit_copy_method(io, query, method_name, params_type, params, names)
+    private def emit_copy_method(methods : QueryMethodEmitter, query, params_type, params, names)
       raise Error.new(":copyfrom does not support sqlc.slice") if params.any?(&.column.is_sqlc_slice)
       plan = SQL.copy_plan(query, @request.catalog.try(&.default_schema) || "public")
       @uses_copy = true
@@ -297,23 +220,7 @@ module CrSQL
         index = params.index { |param| param.number == number }.not_nil!
         @mapper.bind(params[index].column, "__crsql_item.#{names[index]}")
       end
-      execution = String.build do |body|
-        body << "      __crsql_execute(transactional: true) do |__crsql_executor|\n"
-        body << "        __crsql_writer = __crsql_executor.as(PG::Connection).exec_copy(#{plan.statement.inspect})\n"
-        body << "        begin\n          __crsql_write_copy(__crsql_writer, items) do |__crsql_io, __crsql_item|\n"
-        values.each_with_index do |value, index|
-          body << "            __crsql_io << '\\t'\n" if index > 0
-          body << "            __crsql_copy_field(__crsql_io, #{value})\n"
-        end
-        body << "            __crsql_io << '\\n'\n          end\n"
-        body << "          __crsql_writer.__crsql_finish\n        ensure\n          __crsql_writer.close\n        end\n"
-        body << "      end\n"
-      end
-      emit_observed_method(io, query, method_name, "items : Enumerable(#{params_type})", "Int64") do |body|
-        body << "      begin\n"
-        body << execution.gsub(/^/m, "  ")
-        body << "      rescue DB::Rollback\n        0_i64\n      end\n"
-      end
+      methods.emit_copy(params_type, plan.statement, values)
     end
 
     private def parameter_type(column)
@@ -337,7 +244,6 @@ module CrSQL
       unless params.any?(&.column.is_sqlc_slice)
         return {"", constant, bindings.empty? ? "" : ", " + bindings.join(", ")}
       end
-      return positional_slice_arguments(query, params, bindings, values, names) unless @request.settings.engine == "postgresql"
       prefix = "__crsql_dynamic"
       while names.any?(&.starts_with?(prefix))
         prefix += "_"
@@ -351,106 +257,62 @@ module CrSQL
           "typeof(#{prefix}_value_#{index}#{param.column.is_sqlc_slice ? ".first" : ""})"
         end.join(" | ")
         io << "      #{prefix}_args = [] of #{union}\n"
-        params.each_with_index do |param, index|
-          io << "      #{prefix}_slot_#{param.number} = #{prefix}_args.size + 1\n"
-          io << "      #{prefix}_args.#{param.column.is_sqlc_slice ? "concat" : "push"}(#{prefix}_value_#{index})\n"
+        if @request.settings.engine == "postgresql"
+          emit_postgresql_slice_arguments(io, query.text, params, prefix)
+        else
+          emit_positional_slice_arguments(io, query.text, params, prefix, sqlite: @request.settings.engine == "sqlite")
         end
-        io << "      raise ArgumentError.new(\"PostgreSQL supports at most 65535 bind parameters\") if #{prefix}_args.size > 65535\n"
-        io << "      #{prefix}_sql = String.build do |#{prefix}_io|\n"
-        cursor = 0
-        seen = Set(Int32).new
-        SQL.tokens(query.text).each do |token|
-          next unless number = token.parameter
-          param_index = params.index { |param| param.number == number } || raise Error.new("Unknown parameter $#{number}")
-          seen << number
-          io << "        #{prefix}_io << #{query.text.byte_slice(cursor, token.offset - cursor).inspect}\n"
-          if params[param_index].column.is_sqlc_slice
-            io << "        #{prefix}_value_#{param_index}.each_index do |#{prefix}_index|\n"
-            io << "          #{prefix}_io << \", \" if #{prefix}_index > 0\n"
-            io << "          #{prefix}_io << '$' << (#{prefix}_slot_#{number} + #{prefix}_index)\n        end\n"
-          else
-            io << "        #{prefix}_io << '$' << #{prefix}_slot_#{number}\n"
-          end
-          cursor = token.offset + token.size
-        end
-        raise Error.new("Query parameter metadata does not match its placeholders") unless seen.size == params.size
-        io << "        #{prefix}_io << #{query.text.byte_slice(cursor).inspect}\n      end\n"
       end
       {setup, "#{prefix}_sql", ", args: #{prefix}_args"}
     end
 
-    private def positional_slice_arguments(query, params, bindings, values, names)
-      prefix = "__crsql_dynamic"
-      while names.any?(&.starts_with?(prefix))
-        prefix += "_"
+    private def emit_postgresql_slice_arguments(io, text, params, prefix)
+      params.each_with_index do |param, index|
+        io << "      #{prefix}_slot_#{param.number} = #{prefix}_args.size + 1\n"
+        io << "      #{prefix}_args.#{param.column.is_sqlc_slice ? "concat" : "push"}(#{prefix}_value_#{index})\n"
       end
-      sqlite = @request.settings.engine == "sqlite"
-      placeholders = SQL.positional_bindings(query.text, params, sqlite: sqlite)
-      setup = String.build do |io|
-        params.each_with_index do |param, index|
-          if param.column.is_sqlc_slice
-            io << "      raise ArgumentError.new(#{("sqlc.slice parameter #{param.column.name} must not be empty").inspect}) if #{values[index]}.empty?\n"
-          end
-          io << "      #{prefix}_value_#{index} = #{bindings[index]}\n"
+      io << "      raise ArgumentError.new(\"PostgreSQL supports at most 65535 bind parameters\") if #{prefix}_args.size > 65535\n"
+      io << "      #{prefix}_sql = String.build do |#{prefix}_io|\n"
+      cursor = 0
+      seen = Set(Int32).new
+      SQL.tokens(text).each do |token|
+        next unless number = token.parameter
+        param_index = params.index { |param| param.number == number } || raise Error.new("Unknown parameter $#{number}")
+        seen << number
+        io << "        #{prefix}_io << #{text.byte_slice(cursor, token.offset - cursor).inspect}\n"
+        if params[param_index].column.is_sqlc_slice
+          io << "        #{prefix}_value_#{param_index}.each_index do |#{prefix}_index|\n"
+          io << "          #{prefix}_io << \", \" if #{prefix}_index > 0\n"
+          io << "          #{prefix}_io << '$' << (#{prefix}_slot_#{number} + #{prefix}_index)\n        end\n"
+        else
+          io << "        #{prefix}_io << '$' << #{prefix}_slot_#{number}\n"
         end
-        union = params.map_with_index do |param, index|
-          "typeof(#{prefix}_value_#{index}#{param.column.is_sqlc_slice ? ".first" : ""})"
-        end.join(" | ")
-        io << "      #{prefix}_args = [] of #{union}\n"
-        placeholders.each do |placeholder|
-          index = placeholder.parameter_index
-          param = params[index]
-          io << "      #{prefix}_args.#{param.column.is_sqlc_slice ? "concat" : "push"}(#{prefix}_value_#{index})\n"
-        end
-        io << "      raise ArgumentError.new(\"MySQL supports at most 65535 bind parameters\") if #{prefix}_args.size > 65535\n" unless sqlite
-        io << "      #{prefix}_sql = String.build do |#{prefix}_io|\n"
-        cursor = 0
-        placeholders.each do |placeholder|
-          index = placeholder.parameter_index
-          io << "        #{prefix}_io << #{query.text.byte_slice(cursor, placeholder.offset - cursor).inspect}\n"
-          io << "        #{prefix}_io << '?'\n"
-          if params[index].column.is_sqlc_slice
-            io << "        (#{prefix}_value_#{index}.size - 1).times { #{prefix}_io << \", ?\" }\n"
-          end
-          cursor = placeholder.offset + placeholder.size
-        end
-        io << "        #{prefix}_io << #{query.text.byte_slice(cursor).inspect}\n      end\n"
+        cursor = token.offset + token.size
       end
-      {setup, "#{prefix}_sql", ", args: #{prefix}_args"}
+      raise Error.new("Query parameter metadata does not match its placeholders") unless seen.size == params.size
+      io << "        #{prefix}_io << #{text.byte_slice(cursor).inspect}\n      end\n"
     end
 
-    private def emit_batch_methods(io, query, command : QueryCommand, method_name, params_type, params, names, row_type, constant, reads, result_set, execution)
-      operation = case command
-                  when .batch_one?  then "query_one"
-                  when .batch_many? then "query_all"
-                  else                   "exec"
-                  end
-      result_type = method_result_type(command, row_type)
-      values = names.map { |name| "__crsql_item.#{name}" }
-      setup, statement, args = query_arguments(query, params, values, constant, [] of String)
-      variants = command.batch_one? ? [false, true] : [false]
-      variants.each do |optional|
-        name = optional ? "#{method_name}?" : method_name
-        type = optional ? "#{result_type}?" : result_type
-        action = optional ? "query_one?" : operation
-        {false, true}.each do |block|
-          emit_observed_method(io, query, name, "items : Enumerable(#{params_type})#{block ? ", &" : ""}", block ? "Nil" : "Array(#{type})") do |body|
-            body << "      __crsql_results = [] of #{type}\n" unless block
-            body << "      items.each do |__crsql_item|\n"
-            body << setup.gsub(/^/m, "  ") unless setup.empty?
-            body << "        __crsql_result = #{execution} do |__crsql_executor|\n"
-            body << "          __crsql_executor.#{action}(#{statement}#{args})"
-            if operation == "exec"
-              body << "\n"
-            else
-              body << " do |#{result_set}|\n            #{row_type}.new(#{reads})\n          end\n"
-            end
-            body << "        end\n"
-            body << (block ? "        yield __crsql_result\n" : "        __crsql_results << __crsql_result\n")
-            body << "      end\n      #{block ? "nil" : "__crsql_results"}\n"
-          end
-        end
+    private def emit_positional_slice_arguments(io, text, params, prefix, *, sqlite : Bool)
+      placeholders = SQL.positional_bindings(text, params, sqlite: sqlite)
+      placeholders.each do |placeholder|
+        index = placeholder.parameter_index
+        param = params[index]
+        io << "      #{prefix}_args.#{param.column.is_sqlc_slice ? "concat" : "push"}(#{prefix}_value_#{index})\n"
       end
+      io << "      raise ArgumentError.new(\"MySQL supports at most 65535 bind parameters\") if #{prefix}_args.size > 65535\n" unless sqlite
+      io << "      #{prefix}_sql = String.build do |#{prefix}_io|\n"
+      cursor = 0
+      placeholders.each do |placeholder|
+        index = placeholder.parameter_index
+        io << "        #{prefix}_io << #{text.byte_slice(cursor, placeholder.offset - cursor).inspect}\n"
+        io << "        #{prefix}_io << '?'\n"
+        if params[index].column.is_sqlc_slice
+          io << "        (#{prefix}_value_#{index}.size - 1).times { #{prefix}_io << \", ?\" }\n"
+        end
+        cursor = placeholder.offset + placeholder.size
+      end
+      io << "        #{prefix}_io << #{text.byte_slice(cursor).inspect}\n      end\n"
     end
 
     private def emit_converters(io)
@@ -464,16 +326,6 @@ module CrSQL
           end
 
       CRYSTAL
-    end
-
-    private def emit_row_method(io, query, name, signature, return_type, operation, constant, args, reads, result_set, row_type, setup, executor, execution)
-      emit_observed_method(io, query, name, signature, return_type) do |body|
-        body << setup
-        body << "      #{execution} do |#{executor}|\n"
-        body << "        #{executor}.#{operation}(#{constant}#{args}) do |#{result_set}|\n"
-        body << "          #{row_type}.new(#{reads})\n"
-        body << "        end\n      end\n"
-      end
     end
   end
 end
