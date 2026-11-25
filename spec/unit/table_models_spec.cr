@@ -29,6 +29,35 @@ describe "optional table result models" do
     source.should contain("struct GetUserRow")
   end
 
+  it "distinguishes tables with the same name across schemas and normalizes the default schema" do
+    request = table_model_request
+    audit = JSON.parse(request["catalog"]["schemas"][0].to_json)
+    audit.as_h["name"] = JSON::Any.new("audit")
+    audit["tables"][0]["columns"][0].as_h["comment"] = JSON::Any.new("Audit identifier")
+    request["catalog"]["schemas"].as_a.unshift(audit)
+    request["queries"][0]["columns"][0]["table"].as_h["schema"] = JSON::Any.new("public")
+    request["queries"][1]["columns"].as_a.each do |column|
+      column["table"].as_h["schema"] = JSON::Any.new("audit")
+    end
+    source = generated_source(request.to_json)
+    source.should contain("def list_users() : Array(UsersRow)")
+    source.should contain("def get_user() : AuditUsersRow")
+    source.should contain("# Audit identifier\n    getter id")
+  end
+
+  it "rebuilds catalog and query name indexes when a generator is reused" do
+    request = CrSQL::Protocol::Request.from_json(table_model_request.to_json)
+    generator = CrSQL::Generator.new(request)
+    generator.generate["queries.cr"].should contain("def get_user() : UsersRow")
+    request.catalog.not_nil!.schemas[0].tables.clear
+    generator.generate["queries.cr"].should contain("def get_user() : GetUserRow")
+    request.catalog.not_nil!.schemas[0].tables << CrSQL::Protocol::Table.from_json(table_model_request["catalog"]["schemas"][0]["tables"][0].to_json)
+    request.queries << CrSQL::Protocol::Query.from_json(%({"name":"Users","cmd":":exec","text":"DELETE FROM users"}))
+    expect_raises(CrSQL::Error, /Table result type UsersRow collides/) { generator.generate }
+    request.queries.pop
+    generator.generate["queries.cr"].should contain("def get_user() : UsersRow")
+  end
+
   it "requires exact order, nullability, names and origins" do
     ["partial", "nullable", "alias", "unknown_origin", "different_table", "reordered", "aliased_origin"].each do |change|
       request = table_model_request

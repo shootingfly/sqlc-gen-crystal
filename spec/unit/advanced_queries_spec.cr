@@ -109,6 +109,33 @@ describe CrSQL::SQL do
     sql.byte_slice(token.offset, token.size).should eq("$1")
   end
 
+  it "anchors matches at each byte offset and preserves Unicode token boundaries" do
+    sql = "SELECT 中文٢, λ$3, $中文$hidden $9$中文$, 😀, +$1"
+    tokens = CrSQL::SQL.tokens(sql)
+    tokens.map(&.text).should eq(["SELECT", "中文٢", ",", "λ$3", ",", "$中文$hidden $9$中文$", ",", "😀", ",", "+", "$1"])
+    tokens.compact_map(&.parameter).should eq([1])
+    tokens.each do |token|
+      token.text.valid_encoding?.should be_true
+      sql.byte_slice(token.offset, token.size).should eq(token.text)
+    end
+  end
+
+  it "keeps dialect quoting and comments opaque after multibyte identifiers" do
+    sql = "SELECT 中文, `a?`, '世界?', ? /* ? */ -- ?\n, ?"
+    { {true, false}, {false, true} }.each do |(mysql, sqlite)|
+      tokens = CrSQL::SQL.tokens(sql, mysql: mysql, sqlite: sqlite)
+      tokens.count { |token| token.text == "?" }.should eq(2)
+      tokens.each { |token| sql.byte_slice(token.offset, token.size).should eq(token.text) }
+    end
+  end
+
+  it "rejects invalid encoding before matching even inside skipped text" do
+    ["SELECT ", "SELECT '", "-- "].each do |prefix|
+      sql = prefix + String.new(Bytes[0xff])
+      expect_raises(CrSQL::Error, "Invalid SQL encoding") { CrSQL::SQL.tokens(sql) }
+    end
+  end
+
   it "rejects unfinished quotes and comments" do
     ["SELECT 'unterminated", "SELECT $$unterminated", "/* unterminated"].each do |sql|
       expect_raises(CrSQL::Error) { CrSQL::SQL.tokens(sql) }

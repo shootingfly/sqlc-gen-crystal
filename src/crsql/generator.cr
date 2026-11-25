@@ -10,6 +10,9 @@ module CrSQL
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
       @emitted_tables = {} of String => String
       @embedded_readers = {} of String => String
+      @catalog_tables = {} of Tuple(String, String) => Protocol::Table
+      @query_method_names = {} of String => String
+      @query_result_names = Set(String).new
       @uses_copy = false
     end
 
@@ -23,6 +26,8 @@ module CrSQL
       @embedded_readers.clear
       @uses_copy = false
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
+      index_catalog
+      index_query_names
 
       unless @options.mysql_unsigned_insert_ids.empty?
         raise Error.new("mysql_unsigned_insert_ids is only supported with MySQL") unless @request.settings.engine == "mysql"
@@ -52,7 +57,7 @@ module CrSQL
       @request.queries.each do |original_query|
         query = original_query.with_nullable_results(@options.nullable_results[original_query.name]? || [] of String)
         begin
-          method_name = Names.method_name(query.name)
+          method_name = @query_method_names[query.name]
           if RESERVED_METHODS.includes?(method_name) || !used.add?(method_name)
             raise Error.new("Query method #{method_name.inspect} is duplicated or reserved")
           end
@@ -188,7 +193,7 @@ module CrSQL
       end.join(", ")
       if params_record?(query)
         params_type = @naming.type("#{Names.constant(method_name)}Params")
-        if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == params_type } || @emitted_tables.has_key?(params_type)
+        if @query_result_names.includes?(params_type) || @emitted_tables.has_key?(params_type)
           raise Error.new("Parameter record #{params_type} conflicts with a result type")
         end
         emit_model(models, params_type, param_names, param_types, params.map { |param| column_comment(param.column) })
@@ -582,27 +587,48 @@ module CrSQL
       catalog = @request.catalog
       return nil unless catalog && !query.columns.empty?
       return nil if query.columns.any?(&.embed_table)
-      catalog.schemas.each do |schema|
+      origin = query.columns.first.table
+      return nil unless origin && (table = catalog_table(origin))
+      return nil unless table.columns.size == query.columns.size
+      schema_name = origin.schema.empty? ? catalog.default_schema : origin.schema
+      context = Protocol::Identifier.new(table.rel.name, schema_name)
+      matches = table.columns.zip(query.columns).all? do |expected, actual|
+        source = actual.table
+        source && source.name == table.rel.name &&
+          (source.schema.empty? ? catalog.default_schema : source.schema) == schema_name &&
+          expected.name == actual.name && (actual.original_name.empty? || actual.original_name == expected.name) && compatible_type?(expected, actual, context)
+      end
+      matches ? {table_model_name(schema_name, table.rel.name), "#{schema_name}.#{table.rel.name}"} : nil
+    end
+
+    private def index_catalog
+      @catalog_tables.clear
+      @request.catalog.try(&.schemas.each do |schema|
         schema.tables.each do |table|
-          next unless table.columns.size == query.columns.size
-          matches = table.columns.zip(query.columns).all? do |expected, actual|
-            origin = actual.table
-            origin && origin.name == table.rel.name &&
-              (origin.schema.empty? ? catalog.default_schema : origin.schema) == schema.name &&
-              expected.name == actual.name && (actual.original_name.empty? || actual.original_name == expected.name) && compatible_type?(expected, actual, Protocol::Identifier.new(table.rel.name, schema.name))
-          end
-          next unless matches
-          return {table_model_name(schema.name, table.rel.name), "#{schema.name}.#{table.rel.name}"}
+          @catalog_tables[{schema.name, table.rel.name}] = table
+        end
+      end)
+    end
+
+    private def index_query_names
+      @query_method_names.clear
+      @query_result_names.clear
+      @request.queries.each do |query|
+        begin
+          method_name = Names.method_name(query.name)
+          @query_method_names[query.name] = method_name
+          @query_result_names << @naming.type("#{Names.constant(method_name)}Row")
+        rescue ex : Error
+          raise Error.new("#{query.filename}: query #{query.name}: #{ex.message}")
         end
       end
-      nil
     end
 
     private def catalog_table(origin : Protocol::Identifier) : Protocol::Table?
       catalog = @request.catalog
       return nil unless catalog
       schema_name = origin.schema.empty? ? catalog.default_schema : origin.schema
-      catalog.schemas.find { |schema| schema.name == schema_name }.try(&.tables.find { |table| table.rel.name == origin.name })
+      @catalog_tables[{schema_name, origin.name}]?
     end
 
     private def column_comment(column : Protocol::Column) : String
@@ -646,7 +672,7 @@ module CrSQL
     end
 
     private def register_table_model(name, identity) : Bool
-      if @request.queries.any? { |other| @naming.type("#{Names.constant(Names.method_name(other.name))}Row") == name }
+      if @query_result_names.includes?(name)
         raise Error.new("Table result type #{name} collides with a query result type")
       end
       if previous = @emitted_tables[name]?
@@ -677,8 +703,7 @@ module CrSQL
       origin = column.embed_table.not_nil!
       catalog = @request.catalog || raise Error.new("sqlc.embed requires the database catalog")
       schema_name = origin.schema.empty? ? catalog.default_schema : origin.schema
-      schema = catalog.schemas.find { |candidate| candidate.name == schema_name }
-      table = schema.try(&.tables.find { |candidate| candidate.rel.name == origin.name })
+      table = catalog_table(origin)
       raise Error.new("Embedded table #{schema_name}.#{origin.name} was not found in the catalog") unless table
       raise Error.new("Cannot embed a table without columns") if table.columns.empty?
       unless table.columns.any?(&.not_null)

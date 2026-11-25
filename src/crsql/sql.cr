@@ -13,6 +13,10 @@ module CrSQL
     end
 
     def self.tokens(text : String, *, mysql : Bool = false, sqlite : Bool = false) : Array(Token)
+      # Validate once before skipping repeated encoding checks in anchored matches.
+      # Every match starts at a character boundary, including the fallback below.
+      raise Error.new("Invalid SQL encoding") unless text.valid_encoding?
+      options = Regex::MatchOptions::ANCHORED | Regex::MatchOptions::NO_UTF_CHECK
       tokens = [] of Token
       index = 0
       while index < text.bytesize
@@ -64,17 +68,18 @@ module CrSQL
           end
           raise Error.new("Unterminated SQL quoted value") unless closed
           tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
-        elsif !mysql && !sqlite && byte == 36 && (match = /\A\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/.match(text.byte_slice(index)))
+        elsif !mysql && !sqlite && byte == 36 && (match = /\$(?:[\p{L}_][\p{L}\p{N}_]*)?\$/.match_at_byte_index(text, index, options))
           delimiter = match[0]
           finish = text.byte_index(delimiter, index + delimiter.bytesize) || raise Error.new("Unterminated SQL dollar quote")
           index = finish + delimiter.bytesize
           tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
-        elsif match = /\A(?:\$[0-9]+|[\p{L}_][\p{L}\p{N}_$]*)/.match(text.byte_slice(index))
-          index += match[0].bytesize
-          tokens << Token.new(match[0], start, index - start)
+        elsif match = /(?:\$[0-9]+|[\p{L}_][\p{L}\p{N}_$]*)/.match_at_byte_index(text, index, options)
+          value = match[0]
+          index += value.bytesize
+          tokens << Token.new(value, start, index - start)
         else
-          index += 1
-          tokens << Token.new(text.byte_slice(start, 1), start, 1)
+          index += Char::Reader.new(text, index).current_char.bytesize
+          tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
         end
       end
       tokens
