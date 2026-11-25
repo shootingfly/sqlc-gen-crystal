@@ -34,6 +34,8 @@ benchmark-runtime:
 	mkdir -p bin
 	crystal build benchmarks/mysql_runtime.cr --release -o bin/crsql-mysql-runtime-benchmark
 	bin/crsql-mysql-runtime-benchmark
+	crystal build benchmarks/sqlite_runtime.cr --release -o bin/crsql-sqlite-runtime-benchmark
+	bin/crsql-sqlite-runtime-benchmark
 
 clean:
-	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark bin/crsql-mysql-runtime-benchmark
+	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark bin/crsql-mysql-runtime-benchmark bin/crsql-sqlite-runtime-benchmark

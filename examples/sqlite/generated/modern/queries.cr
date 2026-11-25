@@ -38,13 +38,26 @@ class SQLite3::Exception
   end
 end
 
-# SQLite text can contain zero bytes. The pointer's terminator is not the
-# value's length; preserve every byte before returning it to typed readers.
+# Read common scalar storage classes directly, including dynamically typed columns.
+# Text must use its byte length because it can contain embedded zero bytes.
 class SQLite3::ResultSet
   def read
-    if LibSQLite3.column_type(self, @column_index) == SQLite3::Type::TEXT
-      text = LibSQLite3.column_text(self, @column_index)
-      length = LibSQLite3.column_bytes(self, @column_index)
+    column = @column_index
+    case LibSQLite3.column_type(self, column)
+    when SQLite3::Type::INTEGER
+      integer = LibSQLite3.column_int64(self, column)
+      @column_index += 1
+      integer
+    when SQLite3::Type::FLOAT
+      floating = LibSQLite3.column_double(self, column)
+      @column_index += 1
+      floating
+    when SQLite3::Type::NULL
+      @column_index += 1
+      nil
+    when SQLite3::Type::TEXT
+      text = LibSQLite3.column_text(self, column)
+      length = LibSQLite3.column_bytes(self, column)
       @column_index += 1
       String.new(text, length)
     else
