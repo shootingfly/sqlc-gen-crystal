@@ -27,6 +27,8 @@ benchmark:
 	mkdir -p bin
 	crystal build benchmarks/generator.cr --release -o bin/crsql-benchmark
 	bin/crsql-benchmark
+	crystal build benchmarks/type_mapping.cr --release -o bin/crsql-type-mapping-benchmark
+	bin/crsql-type-mapping-benchmark
 
 clean:
-	rm -f bin/crsql bin/crsql-benchmark
+	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark

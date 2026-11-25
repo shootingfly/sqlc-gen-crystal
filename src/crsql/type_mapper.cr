@@ -61,6 +61,7 @@ module CrSQL
     }
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
+    record OverridePattern, rule : Protocol::TypeOverride, selector : String, parts : Array(String), specificity : Int32
     getter enums : Enums
     getter uses_converters = false
     getter uses_enum_arrays = false
@@ -71,7 +72,9 @@ module CrSQL
     getter uses_precise_time = false
     getter uses_array_bind = false
     @default_schema : String
-    @overrides : Array(Protocol::TypeOverride)
+    @type_overrides = {} of Tuple(String, Bool, Bool) => Protocol::TypeOverride
+    @column_overrides = {} of Tuple(String, Bool, Bool) => Protocol::TypeOverride
+    @wildcard_overrides = [] of OverridePattern
     @mysql_enum_types : Set(String)
 
     def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql")
@@ -86,8 +89,7 @@ module CrSQL
       catalog.try(&.schemas.each { |schema| schema.enums.each { |definition| @mysql_enum_types << definition.name } })
       @default_schema = catalog.try(&.default_schema) || "public"
       @enums = Enums.new(catalog, Naming.new(options.rename))
-      @overrides = options.overrides
-      validate_overrides
+      prepare_overrides(options.overrides)
     end
 
     def map(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
@@ -313,30 +315,37 @@ module CrSQL
     end
 
     private def override_for(column, table)
-      matches = @overrides.select do |rule|
-        rule.array == column.is_array && (rule.nullable.nil? || rule.nullable == !column.not_null) &&
-          (rule.column ? column_match?(selector(rule), column_identity(column, table)) : selector(rule) == canonical_type(column.type))
+      unless @column_overrides.empty? && @wildcard_overrides.empty?
+        if identity = column_identity(column, table)
+          if rule = @column_overrides[{identity, column.is_array, !column.not_null}]?
+            return rule
+          end
+          unless @wildcard_overrides.empty?
+            parts = identity.split('.')
+            @wildcard_overrides.each do |pattern|
+              rule = pattern.rule
+              if rule.array == column.is_array && (rule.nullable.nil? || rule.nullable == !column.not_null) && column_match?(pattern.parts, parts)
+                return rule
+              end
+            end
+          end
+        end
       end
-      columns = matches.select(&.column)
-      columns.max_by? { |rule| specificity(selector(rule)) } || matches.first?
-    end
-
-    private def specificity(value)
-      value.split('.').count { |part| part != "*" }
+      return nil if @type_overrides.empty?
+      @type_overrides[{canonical_type(column.type), column.is_array, !column.not_null}]?
     end
 
     private def column_match?(pattern, identity)
-      return false unless identity
-      return false unless pattern.split('.').size == identity.split('.').size
-      pattern.split('.').zip(identity.split('.')).all? { |expected, actual| expected == "*" || expected == actual }
+      pattern.size == identity.size && pattern.each_with_index.all? { |expected, index| expected == "*" || expected == identity[index] }
     end
 
     private def patterns_overlap?(left, right)
-      left.split('.').zip(right.split('.')).all? { |a, b| a == "*" || b == "*" || a == b }
+      left.each_with_index.all? { |part, index| part == "*" || right[index] == "*" || part == right[index] }
     end
 
-    private def validate_overrides
-      @overrides.each_with_index do |rule, index|
+    private def prepare_overrides(rules)
+      prepared = [] of OverridePattern
+      rules.each_with_index do |rule, index|
         if rule.db_type.nil? == rule.column.nil?
           raise Error.new("Override #{index + 1} must set exactly one of db_type or column")
         end
@@ -353,18 +362,32 @@ module CrSQL
             raise Error.new("Invalid converter constant #{converter.inspect}")
           end
         end
-        @overrides[0...index].each do |other|
+        normalized = selector(rule)
+        components = normalized.split('.')
+        pattern = OverridePattern.new(rule, normalized, components, components.count { |part| part != "*" })
+        prepared.each do |previous|
+          other = previous.rule
+          next unless !!rule.column == !!other.column && rule.array == other.array &&
+                      (rule.nullable.nil? || other.nullable.nil? || rule.nullable == other.nullable)
           overlap = if rule.column && other.column
-                      specificity(selector(rule)) == specificity(selector(other)) && patterns_overlap?(selector(rule), selector(other))
+                      pattern.specificity == previous.specificity && patterns_overlap?(pattern.parts, previous.parts)
                     else
-                      selector(rule) == selector(other)
+                      pattern.selector == previous.selector
                     end
-          if !!rule.column == !!other.column && overlap && rule.array == other.array &&
-             (rule.nullable.nil? || other.nullable.nil? || rule.nullable == other.nullable)
-            raise Error.new("Ambiguous overrides for #{value}")
+          raise Error.new("Ambiguous overrides for #{value}") if overlap
+        end
+        prepared << pattern
+        if rule.column && components.includes?("*")
+          @wildcard_overrides << pattern
+        else
+          target = rule.column ? @column_overrides : @type_overrides
+          # Expand an unrestricted nullability rule into both lookup keys.
+          {false, true}.each do |nullable|
+            target[{normalized, rule.array, nullable}] = rule if rule.nullable.nil? || rule.nullable == nullable
           end
         end
       end
+      @wildcard_overrides.sort_by! { |pattern| -pattern.specificity }
     end
 
     private def validate_type(type : String)
