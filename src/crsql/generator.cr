@@ -445,7 +445,12 @@ module CrSQL
         element += "_"
       end
       bindings = params.zip(values).map do |param, value|
-        param.column.is_sqlc_slice ? "#{value}.map { |#{element}| #{@mapper.bind(param.column, element)} }" : @mapper.bind(param.column, value)
+        if param.column.is_sqlc_slice
+          binding = @mapper.bind(param.column, element)
+          binding == element ? value : "#{value}.map { |#{element}| #{binding} }"
+        else
+          @mapper.bind(param.column, value)
+        end
       end
       unless params.any?(&.column.is_sqlc_slice)
         return {"", constant, bindings.empty? ? "" : ", " + bindings.join(", ")}
@@ -538,8 +543,10 @@ module CrSQL
         cursor = 0
         placeholders.each do |token, index|
           io << "        #{prefix}_io << #{query.text.byte_slice(cursor, token.offset - cursor).inspect}\n"
-          replacement = params[index].column.is_sqlc_slice ? "Array.new(#{prefix}_value_#{index}.size, \"?\").join(\", \")" : "\"?\""
-          io << "        #{prefix}_io << #{replacement}\n"
+          io << "        #{prefix}_io << '?'\n"
+          if params[index].column.is_sqlc_slice
+            io << "        (#{prefix}_value_#{index}.size - 1).times { #{prefix}_io << \", ?\" }\n"
+          end
           cursor = token.offset + token.size
         end
         io << "        #{prefix}_io << #{query.text.byte_slice(cursor).inspect}\n      end\n"

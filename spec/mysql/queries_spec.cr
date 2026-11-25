@@ -23,9 +23,18 @@ describe Example::MySQLStore::Queries do
       second = queries.create_author(name: "Grace", bio: nil)
       queries.authors_by_ids(ids: [first, second], excluded: "Grace").map(&.id).should eq([first])
       expect_raises(ArgumentError, /must not be empty/) { queries.authors_by_ids(ids: [] of Int64, excluded: "") }
+      expect_raises(ArgumentError, /65535/) do
+        queries.authors_by_ids(ids: Array.new(65535, first), excluded: "Grace")
+      end
       rows = [] of Int64
       queries.list_authors { |row| rows << row.id }
       rows.should eq([first, second])
+      rows.clear
+      ids = Array.new(512, -1_i64)
+      ids[-2] = first
+      ids[-1] = second
+      queries.authors_by_ids(ids: ids, excluded: "Grace") { |row| rows << row.id }
+      rows.should eq([first])
       queries.repeated_name(name: "Ada", name_2: "missing").map(&.id).should eq([first])
     end
   end

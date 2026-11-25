@@ -51,7 +51,7 @@ describe "advanced query generation" do
     source.should contain("def find_users(items : Enumerable(FindUsersParams)) : Array(FindUsersRow)")
     source.should contain("def find_users?(items : Enumerable(FindUsersParams), &) : Nil")
     source.should contain("__crsql_executor.query_one?(")
-    source.should contain("__crsql_item.ids.map")
+    source.should contain("__crsql_dynamic_value_0 = __crsql_item.ids\n")
   end
 
   it "generates real COPY with schema quoting, parameter reordering and guarded completion" do

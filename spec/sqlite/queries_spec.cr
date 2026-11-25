@@ -52,6 +52,10 @@ describe Example::SQLiteStore::Queries do
       queries.authors_by_repeated_mixed_lists(params) { |row| rows << row.id }
       rows.should eq([first, second])
       queries.authors_by_repeated_ids(ids: [second]).map(&.id).should eq([second])
+      many_ids = Array.new(256, -1_i64)
+      many_ids[-1] = second
+      queries.authors_by_repeated_ids(ids: many_ids).map(&.id).should eq([second])
+      many_ids[-1].should eq(second)
       expect_raises(ArgumentError, /must not be empty/) { queries.authors_by_repeated_ids(ids: [] of Int64) }
     end
   end

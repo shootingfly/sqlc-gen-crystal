@@ -1457,13 +1457,14 @@ module Example::MySQLCalendarStore
     def calendar_values_by_days(*, days : Array(String)) : Array(CalendarValuesByDaysRow)
       __crsql_observe("CalendarValuesByDays") do
         raise ArgumentError.new("sqlc.slice parameter days must not be empty") if days.empty?
-        __crsql_dynamic_value_0 = days.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = days
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, day FROM calendar_values WHERE day IN (/*SLICE:days*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|
@@ -1478,13 +1479,14 @@ module Example::MySQLCalendarStore
     def calendar_values_by_days(*, days : Array(String), &) : Nil
       __crsql_observe("CalendarValuesByDays") do
         raise ArgumentError.new("sqlc.slice parameter days must not be empty") if days.empty?
-        __crsql_dynamic_value_0 = days.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = days
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, day FROM calendar_values WHERE day IN (/*SLICE:days*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true, temporal: true) do |__crsql_executor|

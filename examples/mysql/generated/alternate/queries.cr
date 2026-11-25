@@ -2041,7 +2041,7 @@ module Example::AlternateMySQLStore
     def authors_by_ids(*, ids : Array(Int64), excluded : String) : Array(AuthorsRow)
       __crsql_observe("AuthorsByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_value_1 = excluded
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
@@ -2049,9 +2049,10 @@ module Example::AlternateMySQLStore
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") AND name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << "\nORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|
@@ -2066,7 +2067,7 @@ module Example::AlternateMySQLStore
     def authors_by_ids(*, ids : Array(Int64), excluded : String, &) : Nil
       __crsql_observe("AuthorsByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_value_1 = excluded
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
@@ -2074,9 +2075,10 @@ module Example::AlternateMySQLStore
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") AND name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << "\nORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|
@@ -2381,13 +2383,14 @@ module Example::AlternateMySQLStore
     def native_values_by_ids(*, ids : Array(UInt64)) : Array(NativeValuesByIdsRow)
       __crsql_observe("NativeValuesByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id FROM native_values WHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|
@@ -2402,13 +2405,14 @@ module Example::AlternateMySQLStore
     def native_values_by_ids(*, ids : Array(UInt64), &) : Nil
       __crsql_observe("NativeValuesByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id FROM native_values WHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|
@@ -2776,7 +2780,8 @@ module Example::AlternateMySQLStore
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id FROM precise_values WHERE amount IN (/*SLICE:amounts*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|
@@ -2797,7 +2802,8 @@ module Example::AlternateMySQLStore
         raise ArgumentError.new("MySQL supports at most 65535 bind parameters") if __crsql_dynamic_args.size > 65535
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id FROM precise_values WHERE amount IN (/*SLICE:amounts*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute(read_only: true) do |__crsql_executor|

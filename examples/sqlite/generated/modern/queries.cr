@@ -924,12 +924,13 @@ module Example::SQLiteModernStore
     def dynamic_values_by_values(*, values : Array(SQLite3::DynamicValue)) : Array(DynamicValuesByValuesRow)
       __crsql_observe("DynamicValuesByValues") do
         raise ArgumentError.new("sqlc.slice parameter values must not be empty") if values.empty?
-        __crsql_dynamic_value_0 = values.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = values
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, value FROM dynamic_values WHERE value IN (/*SLICE:values*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -944,12 +945,13 @@ module Example::SQLiteModernStore
     def dynamic_values_by_values(*, values : Array(SQLite3::DynamicValue), &) : Nil
       __crsql_observe("DynamicValuesByValues") do
         raise ArgumentError.new("sqlc.slice parameter values must not be empty") if values.empty?
-        __crsql_dynamic_value_0 = values.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = values
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, value FROM dynamic_values WHERE value IN (/*SLICE:values*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|

@@ -986,16 +986,17 @@ module Example::SQLiteStore
     def authors_by_ids(*, ids : Array(Int64), excluded : String) : Array(AuthorsRow)
       __crsql_observe("AuthorsByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_value_1 = excluded
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_args.push(__crsql_dynamic_value_1)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors WHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") AND name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1010,16 +1011,17 @@ module Example::SQLiteStore
     def authors_by_ids(*, ids : Array(Int64), excluded : String, &) : Nil
       __crsql_observe("AuthorsByIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_value_1 = excluded
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_args.push(__crsql_dynamic_value_1)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors WHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") AND name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1049,9 +1051,9 @@ module Example::SQLiteStore
     def authors_by_lists(*, first_ids : Array(Int64), second_ids : Array(Int64), name : String) : Array(AuthorsRow)
       __crsql_observe("AuthorsByLists") do
         raise ArgumentError.new("sqlc.slice parameter first_ids must not be empty") if first_ids.empty?
-        __crsql_dynamic_value_0 = first_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = first_ids
         raise ArgumentError.new("sqlc.slice parameter second_ids must not be empty") if second_ids.empty?
-        __crsql_dynamic_value_1 = second_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = second_ids
         __crsql_dynamic_value_2 = name
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
@@ -1060,13 +1062,15 @@ module Example::SQLiteStore
         __crsql_dynamic_args.push(__crsql_dynamic_value_2)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE (id IN (/*SLICE:first_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:second_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << "))\nAND (name = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " OR bio = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1081,9 +1085,9 @@ module Example::SQLiteStore
     def authors_by_lists(*, first_ids : Array(Int64), second_ids : Array(Int64), name : String, &) : Nil
       __crsql_observe("AuthorsByLists") do
         raise ArgumentError.new("sqlc.slice parameter first_ids must not be empty") if first_ids.empty?
-        __crsql_dynamic_value_0 = first_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = first_ids
         raise ArgumentError.new("sqlc.slice parameter second_ids must not be empty") if second_ids.empty?
-        __crsql_dynamic_value_1 = second_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = second_ids
         __crsql_dynamic_value_2 = name
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
@@ -1092,13 +1096,15 @@ module Example::SQLiteStore
         __crsql_dynamic_args.push(__crsql_dynamic_value_2)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE (id IN (/*SLICE:first_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:second_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << "))\nAND (name = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " OR bio = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << ") ORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1179,15 +1185,17 @@ module Example::SQLiteStore
     def authors_by_repeated_ids(*, ids : Array(Int64)) : Array(AuthorsRow)
       __crsql_observe("AuthorsByRepeatedIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ")\nORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1202,15 +1210,17 @@ module Example::SQLiteStore
     def authors_by_repeated_ids(*, ids : Array(Int64), &) : Nil
       __crsql_observe("AuthorsByRepeatedIds") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_0.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_0.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ")\nORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1241,9 +1251,9 @@ module Example::SQLiteStore
       __crsql_observe("AuthorsByRepeatedMixedLists") do
         __crsql_dynamic_value_0 = excluded
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = ids
         raise ArgumentError.new("sqlc.slice parameter other_ids must not be empty") if other_ids.empty?
-        __crsql_dynamic_value_2 = other_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_2 = other_ids
         __crsql_dynamic_value_3 = name
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first) | typeof(__crsql_dynamic_value_3)
         __crsql_dynamic_args.push(__crsql_dynamic_value_0)
@@ -1254,17 +1264,20 @@ module Example::SQLiteStore
         __crsql_dynamic_args.push(__crsql_dynamic_value_3)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << "\nAND (id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:other_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_2.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_2.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << "))\nAND (name = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " OR bio = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << ")\nORDER BY id"
         end
         __crsql_execute do |__crsql_executor|
@@ -1280,9 +1293,9 @@ module Example::SQLiteStore
       __crsql_observe("AuthorsByRepeatedMixedLists") do
         __crsql_dynamic_value_0 = excluded
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = ids
         raise ArgumentError.new("sqlc.slice parameter other_ids must not be empty") if other_ids.empty?
-        __crsql_dynamic_value_2 = other_ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_2 = other_ids
         __crsql_dynamic_value_3 = name
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first) | typeof(__crsql_dynamic_value_3)
         __crsql_dynamic_args.push(__crsql_dynamic_value_0)
@@ -1293,17 +1306,20 @@ module Example::SQLiteStore
         __crsql_dynamic_args.push(__crsql_dynamic_value_3)
         __crsql_dynamic_sql = String.build do |__crsql_dynamic_io|
           __crsql_dynamic_io << "SELECT id, name, bio FROM authors\nWHERE name <> "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << "\nAND (id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:other_ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_2.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_2.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << ") OR id IN (/*SLICE:ids*/"
-          __crsql_dynamic_io << Array.new(__crsql_dynamic_value_1.size, "?").join(", ")
+          __crsql_dynamic_io << '?'
+          (__crsql_dynamic_value_1.size - 1).times { __crsql_dynamic_io << ", ?" }
           __crsql_dynamic_io << "))\nAND (name = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << " OR bio = "
-          __crsql_dynamic_io << "?"
+          __crsql_dynamic_io << '?'
           __crsql_dynamic_io << ")\nORDER BY id"
         end
         __crsql_execute do |__crsql_executor|

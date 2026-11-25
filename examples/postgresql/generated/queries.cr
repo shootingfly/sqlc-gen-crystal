@@ -2586,9 +2586,9 @@ module Example::Store
       __crsql_observe("FindAuthorsByList") do
         __crsql_dynamic_value_0 = excluded
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = ids
         raise ArgumentError.new("sqlc.slice parameter names must not be empty") if names.empty?
-        __crsql_dynamic_value_2 = names.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_2 = names
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first)
         __crsql_dynamic_slot_1 = __crsql_dynamic_args.size + 1
         __crsql_dynamic_args.push(__crsql_dynamic_value_0)
@@ -2638,9 +2638,9 @@ module Example::Store
       __crsql_observe("FindAuthorsByList") do
         __crsql_dynamic_value_0 = excluded
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_1 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_1 = ids
         raise ArgumentError.new("sqlc.slice parameter names must not be empty") if names.empty?
-        __crsql_dynamic_value_2 = names.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_2 = names
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0) | typeof(__crsql_dynamic_value_1.first) | typeof(__crsql_dynamic_value_2.first)
         __crsql_dynamic_slot_1 = __crsql_dynamic_args.size + 1
         __crsql_dynamic_args.push(__crsql_dynamic_value_0)
@@ -2697,7 +2697,7 @@ module Example::Store
     def delete_authors_by_list(*, ids : Array(Int64), excluded : String) : Int64
       __crsql_observe("DeleteAuthorsByList") do
         raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if ids.empty?
-        __crsql_dynamic_value_0 = ids.map { |__crsql_element| __crsql_element }
+        __crsql_dynamic_value_0 = ids
         __crsql_dynamic_value_1 = excluded
         __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first) | typeof(__crsql_dynamic_value_1)
         __crsql_dynamic_slot_1 = __crsql_dynamic_args.size + 1
@@ -2971,7 +2971,7 @@ module Example::Store
         __crsql_results = [] of Array(BatchAuthorsByListRow)
         items.each do |__crsql_item|
           raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if __crsql_item.ids.empty?
-          __crsql_dynamic_value_0 = __crsql_item.ids.map { |__crsql_element| __crsql_element }
+          __crsql_dynamic_value_0 = __crsql_item.ids
           __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
           __crsql_dynamic_slot_1 = __crsql_dynamic_args.size + 1
           __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
@@ -3004,7 +3004,7 @@ module Example::Store
       __crsql_observe("BatchAuthorsByList") do
         items.each do |__crsql_item|
           raise ArgumentError.new("sqlc.slice parameter ids must not be empty") if __crsql_item.ids.empty?
-          __crsql_dynamic_value_0 = __crsql_item.ids.map { |__crsql_element| __crsql_element }
+          __crsql_dynamic_value_0 = __crsql_item.ids
           __crsql_dynamic_args = [] of typeof(__crsql_dynamic_value_0.first)
           __crsql_dynamic_slot_1 = __crsql_dynamic_args.size + 1
           __crsql_dynamic_args.concat(__crsql_dynamic_value_0)
