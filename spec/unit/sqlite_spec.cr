@@ -36,7 +36,24 @@ describe "SQLite generation" do
       SELECT [a?], `?`, "?", 'it''s ?', '?' --?
       FROM a WHERE x = ?1 AND y = /*SLICE:ids*/?;
       SQL
-    CrSQL::SQL.tokens(sql, sqlite: true).count { |token| token.text == "?" }.should eq(2)
+    CrSQL::SQL.tokens(sql, sqlite: true).select(&.text.starts_with?('?')).map(&.text).should eq(["?1", "?"])
+  end
+
+  it "ignores SQLite slice marker text inside other comments" do
+    query = CrSQL::Protocol::Query.from_json(<<-JSON)
+      {"name":"ListItems","cmd":":many","text":"","params":[
+        {"number":1,"column":{"name":"ids","type":{"name":"integer"},"is_sqlc_slice":true}},
+        {"number":2,"column":{"name":"min_id","type":{"name":"integer"}}}
+      ]}
+      JSON
+    [
+      "/*SLICE:ids*/ ? AND id > -- /*SLICE:ids*/\n?",
+      "/*SLICE:ids*/ ? AND id > /* ordinary comment /*SLICE:ids*/ ?",
+      "/*SLICE:ids*/ ? AND id > /*SLICE:ids*/ -- ordinary comment\n?",
+    ].each do |sql|
+      bindings = CrSQL::SQL.positional_bindings(sql, query.params, sqlite: true)
+      bindings.map(&.parameter_index).should eq([0, 1])
+    end
   end
 
   it "supports explicit storage overrides for ambiguous declarations" do

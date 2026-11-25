@@ -88,6 +88,23 @@ describe "crsql commands" do
     end
   end
 
+  it "binds a numbered SQLite scalar after a comment that looks like a slice marker" do
+    with_project do |directory|
+      crsql(["init", "--engine", "sqlite"], directory)[0].should eq(0)
+      File.write(File.join(directory, "db/schema.sql"), "CREATE TABLE items (id INTEGER NOT NULL);\n")
+      File.write(File.join(directory, "db/queries.sql"), <<-SQL)
+        -- name: ListItems :many
+        SELECT id FROM items WHERE id IN (sqlc.slice(ids)) AND id > /*SLICE:ids*/ sqlc.arg(min_id);
+        SQL
+
+      result = crsql(["generate"], directory)
+      result[0].should eq(0), result[2]
+      generated = File.read(File.join(directory, "src/db/queries.cr"))
+      generated.should match(/__crsql_dynamic_args\.concat\(__crsql_dynamic_value_0\)\s+__crsql_dynamic_args\.push\(__crsql_dynamic_value_1\)/)
+      generated.should contain("AND id > /*SLICE:ids*/ ?2")
+    end
+  end
+
   it "rejects an unknown initialization engine without writing files" do
     with_project do |directory|
       crsql(["init", "--engine", "oracle"], directory)[0].should eq(1)

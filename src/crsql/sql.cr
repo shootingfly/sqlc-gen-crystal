@@ -12,7 +12,7 @@ module CrSQL
       end
     end
 
-    def self.tokens(text : String, *, mysql : Bool = false, sqlite : Bool = false) : Array(Token)
+    def self.tokens(text : String, *, mysql : Bool = false, sqlite : Bool = false, block_comments : Bool = false) : Array(Token)
       # Validate once before skipping repeated encoding checks in anchored matches.
       # Every match starts at a character boundary, including the fallback below.
       raise Error.new("Invalid SQL encoding") unless text.valid_encoding?
@@ -32,7 +32,7 @@ module CrSQL
           depth = 1
           index += 2
           while index < text.bytesize && depth > 0
-            if text.byte_at(index) == 47 && index + 1 < text.bytesize && text.byte_at(index + 1) == 42
+            if !sqlite && text.byte_at(index) == 47 && index + 1 < text.bytesize && text.byte_at(index + 1) == 42
               depth += 1
               index += 2
             elsif text.byte_at(index) == 42 && index + 1 < text.bytesize && text.byte_at(index + 1) == 47
@@ -43,6 +43,13 @@ module CrSQL
             end
           end
           raise Error.new("Unterminated SQL comment") unless depth == 0
+          tokens << Token.new(text.byte_slice(start, index - start), start, index - start) if block_comments
+        elsif sqlite && byte == 63
+          index += 1
+          while index < text.bytesize && text.byte_at(index).chr.ascii_number?
+            index += 1
+          end
+          tokens << Token.new(text.byte_slice(start, index - start), start, index - start)
         elsif sqlite && byte == 91
           finish = text.byte_index(']', index + 1) || raise Error.new("Unterminated SQLite identifier")
           index = finish + 1
@@ -83,6 +90,48 @@ module CrSQL
         end
       end
       tokens
+    end
+
+    record PositionalBinding, offset : Int32, size : Int32, parameter_index : Int32
+
+    def self.positional_bindings(text : String, params : Array(Protocol::Parameter), *, sqlite : Bool) : Array(PositionalBinding)
+      bindings = [] of PositionalBinding
+      seen = Set(Int32).new
+      slot = 0
+      previous = nil
+      tokens(text, mysql: !sqlite, sqlite: sqlite, block_comments: sqlite).each do |token|
+        preceding = previous
+        previous = token
+        next unless token.text.starts_with?('?')
+        # A bare SQLite slice reuses its metadata slot even on repeated occurrences.
+        # Explicit numbering takes precedence over any preceding comment.
+        number = if token.size > 1
+                   token.text.byte_slice(1).to_i?
+                 elsif sqlite && preceding && (name = slice_marker(text, preceding, token))
+                   parameter = params.find { |param| param.column.is_sqlc_slice && param.column.name == name }
+                   raise Error.new("Unknown sqlc.slice parameter #{name.inspect}") unless parameter
+                   parameter.number
+                 else
+                   slot + 1
+                 end
+        unless number && number.in?(1..params.size)
+          raise Error.new("Query parameter metadata does not match its positional placeholders")
+        end
+        slot = Math.max(slot, number)
+        seen << number
+        bindings << PositionalBinding.new(token.offset, token.size, number - 1)
+      end
+      unless seen.size == params.size
+        raise Error.new("Query parameter metadata does not match its positional placeholders")
+      end
+      bindings
+    end
+
+    private def self.slice_marker(text, preceding, placeholder) : String?
+      return unless match = /\A\/\*SLICE:([^*]+)\*\/\z/.match(preceding.text)
+      finish = preceding.offset + preceding.size
+      return unless text.byte_slice(finish, placeholder.offset - finish).each_byte.all? { |byte| byte.chr.ascii_whitespace? }
+      match[1]
     end
 
     # Only SELECT statements can use MySQL's native execution-time limit.

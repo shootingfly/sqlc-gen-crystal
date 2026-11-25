@@ -61,6 +61,16 @@ module CrSQL
     }
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
+
+    private enum RuntimeType
+      Time
+      MySQLJSON
+      MySQLDecimal
+      SQLiteTime
+    end
+
+    private record ResolvedType, mapping : Resolution, runtime_type : RuntimeType? = nil, enum_definition : Enums::Definition? = nil
+
     getter enums : Enums
     getter uses_converters = false
     getter uses_enum_arrays = false
@@ -89,7 +99,7 @@ module CrSQL
     end
 
     def map(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
-      nullable(resolve(column, table).type, column)
+      nullable(use_type(column, table).type, column)
     end
 
     def read(column : Protocol::Column, result_set : String) : String
@@ -98,7 +108,7 @@ module CrSQL
     end
 
     def raw_type(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
-      mapping = resolve(column, table)
+      mapping = use_type(column, table)
       native_array?(column, mapping) ? "Bytes" : mapping.read_type
     end
 
@@ -117,7 +127,7 @@ module CrSQL
     end
 
     def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil, *, result_set : String = "rs") : String
-      mapping = resolve(column, table)
+      mapping = use_type(column, table)
       if native_array?(column, mapping)
         @uses_arrays = true
         value = "__crsql_array(#{value}, #{mapping.read_type}, #{Math.max(column.array_dims, 1)}, #{result_set}.statement.connection.as(PG::Connection))"
@@ -138,7 +148,7 @@ module CrSQL
     end
 
     def bind(column : Protocol::Column, name : String) : String
-      mapping = resolve(column)
+      mapping = use_type(column)
       if mysql_decimal?(column) && mapping.read_type == "String"
         value = if converter = mapping.converter
                   @uses_converters = true
@@ -173,48 +183,68 @@ module CrSQL
     end
 
     def resolve(column : Protocol::Column, table : Protocol::Identifier? = nil) : Resolution
+      resolve_type(column, table).mapping
+    end
+
+    private def use_type(column, table = nil) : Resolution
+      resolved = resolve_type(column, table)
+      case resolved.runtime_type
+      when RuntimeType::Time         then @uses_time = true
+      when RuntimeType::MySQLJSON    then @uses_json = true
+      when RuntimeType::MySQLDecimal then @uses_precise_decimal = true
+      when RuntimeType::SQLiteTime   then @uses_precise_time = true
+      end
+      if definition = resolved.enum_definition
+        @enums.use(definition)
+      end
+      resolved.mapping
+    end
+
+    private def resolve_type(column, table) : ResolvedType
       validate_column(column)
-      @uses_time = true if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
-      if rule = @overrides.lookup(column, table) { canonical_type(column.type) }
+      identity = canonical_type(column.type)
+      time_type = RuntimeType::Time if identity.in?("pg_catalog.time", "pg_catalog.timetz")
+      if rule = @overrides.lookup(column, table) { identity }
         read_type = rule.db_read_type || (mysql_decimal?(column) && rule.crystal_type == "Float64" ? "Float64" : wire_type(column))
         if mysql_decimal?(column)
           unless %w(String Float64).includes?(read_type)
             raise Error.new("MySQL DECIMAL/NUMERIC requires String (exact) or explicit Float64 (lossy) as db_read_type")
           end
           if rule.crystal_type == "BigDecimal" && read_type == "String" && rule.converter.nil?
-            @uses_precise_decimal = true
-            return Resolution.new("BigDecimal", "String", "MySQLDecimalConverter")
+            return ResolvedType.new(Resolution.new("BigDecimal", "String", "MySQLDecimalConverter"), RuntimeType::MySQLDecimal)
           end
         end
         if rule.converter.nil? && rule.crystal_type != read_type
           raise Error.new("Override #{rule.crystal_type} needs a converter: the driver reads #{read_type}")
         end
-        return Resolution.new(rule.crystal_type, read_type, rule.converter)
+        return ResolvedType.new(Resolution.new(rule.crystal_type, read_type, rule.converter), time_type)
       end
       if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && %w(datetime timestamp).includes?(column.type.name.downcase)
-        @uses_precise_time = true
-        return Resolution.new("Time", "String", "SQLiteTimeConverter")
+        return ResolvedType.new(Resolution.new("Time", "String", "SQLiteTimeConverter"), RuntimeType::SQLiteTime)
       end
-      if definition = (@engine != "postgresql" ? nil : @enums.find(canonical_type(column.type)))
-        @enums.use(definition)
-        return Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
+      if @engine == "postgresql" && (definition = @enums.find(identity))
+        mapping = Resolution.new(column.is_array ? array_type(definition.name, column) : definition.name,
           column.is_array ? "Bytes" : "String", enum_name: definition.name, array: column.is_array)
+        return ResolvedType.new(mapping, time_type, definition)
       end
-      if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
-        type = canonical_type(column.type) == "pg_catalog.time" ? "TimeOfDay" : "TimeWithZone"
-        return Resolution.new(array_type(type, column), array_type(type, column)) if column.is_array
-        return Resolution.new(type, "Bytes", type)
+      if time_type
+        type = identity == "pg_catalog.time" ? "TimeOfDay" : "TimeWithZone"
+        mapping = if column.is_array
+                    array = array_type(type, column)
+                    Resolution.new(array, array)
+                  else
+                    Resolution.new(type, "Bytes", type)
+                  end
+        return ResolvedType.new(mapping, time_type)
       end
       if @engine == "mysql" && column.type.name == "json"
-        @uses_json = true
-        return Resolution.new("JSON::Any", "String", "MySQLJSONConverter")
+        return ResolvedType.new(Resolution.new("JSON::Any", "String", "MySQLJSONConverter"), RuntimeType::MySQLJSON)
       end
       if mysql_decimal?(column)
-        @uses_precise_decimal = true
-        return Resolution.new("BigDecimal", "String", "MySQLDecimalConverter")
+        return ResolvedType.new(Resolution.new("BigDecimal", "String", "MySQLDecimalConverter"), RuntimeType::MySQLDecimal)
       end
       type = wire_type(column)
-      Resolution.new(type, type)
+      ResolvedType.new(Resolution.new(type, type))
     end
 
     private def mysql_decimal?(column) : Bool

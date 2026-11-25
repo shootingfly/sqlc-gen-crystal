@@ -415,26 +415,7 @@ module CrSQL
         prefix += "_"
       end
       sqlite = @request.settings.engine == "sqlite"
-      slot = 0
-      placeholders = SQL.tokens(query.text, mysql: !sqlite, sqlite: sqlite).select { |token| token.text == "?" }.map do |token|
-        digits = sqlite ? /\A[0-9]+/.match(query.text.byte_slice(token.offset + 1)).try(&.[0]) : nil
-        # SQLite emits repeated slice placeholders without a numeric suffix.
-        # Resolve their compiler marker against metadata instead of allocating
-        # a fresh slot for each occurrence of the same named parameter.
-        marker = sqlite ? /\/\*SLICE:([^*]+)\*\/\s*\z/.match(query.text.byte_slice(0, token.offset)) : nil
-        number = if marker
-                   parameter = params.find { |param| param.column.is_sqlc_slice && param.column.name == marker[1] }
-                   raise Error.new("Unknown sqlc.slice parameter #{marker[1].inspect}") unless parameter
-                   parameter.number
-                 else
-                   digits ? digits.to_i : slot + 1
-                 end
-        slot = Math.max(slot, number)
-        {SQL::Token.new("?", token.offset, 1 + (digits.try(&.bytesize) || 0)), number - 1}
-      end
-      unless placeholders.map { |_, index| index + 1 }.uniq.sort == params.map(&.number)
-        raise Error.new("Query parameter metadata does not match its positional placeholders")
-      end
+      placeholders = SQL.positional_bindings(query.text, params, sqlite: sqlite)
       setup = String.build do |io|
         params.each_with_index do |param, index|
           if param.column.is_sqlc_slice
@@ -446,20 +427,22 @@ module CrSQL
           "typeof(#{prefix}_value_#{index}#{param.column.is_sqlc_slice ? ".first" : ""})"
         end.join(" | ")
         io << "      #{prefix}_args = [] of #{union}\n"
-        placeholders.each do |_, index|
+        placeholders.each do |placeholder|
+          index = placeholder.parameter_index
           param = params[index]
           io << "      #{prefix}_args.#{param.column.is_sqlc_slice ? "concat" : "push"}(#{prefix}_value_#{index})\n"
         end
         io << "      raise ArgumentError.new(\"MySQL supports at most 65535 bind parameters\") if #{prefix}_args.size > 65535\n" unless sqlite
         io << "      #{prefix}_sql = String.build do |#{prefix}_io|\n"
         cursor = 0
-        placeholders.each do |token, index|
-          io << "        #{prefix}_io << #{query.text.byte_slice(cursor, token.offset - cursor).inspect}\n"
+        placeholders.each do |placeholder|
+          index = placeholder.parameter_index
+          io << "        #{prefix}_io << #{query.text.byte_slice(cursor, placeholder.offset - cursor).inspect}\n"
           io << "        #{prefix}_io << '?'\n"
           if params[index].column.is_sqlc_slice
             io << "        (#{prefix}_value_#{index}.size - 1).times { #{prefix}_io << \", ?\" }\n"
           end
-          cursor = token.offset + token.size
+          cursor = placeholder.offset + placeholder.size
         end
         io << "        #{prefix}_io << #{query.text.byte_slice(cursor).inspect}\n      end\n"
       end

@@ -107,4 +107,27 @@ describe "optional table result models" do
     source.should contain("struct UsersRow")
     source.should contain("struct GetUserRow")
   end
+
+  it "does not register the enum of a discarded table model" do
+    table = {name: "items", schema: "public"}
+    request = {
+      settings:       {engine: "postgresql"},
+      plugin_options: Base64.strict_encode({emit_table_models: true}.to_json),
+      catalog:        {schemas: [{
+        name:   "public",
+        enums:  [{name: "queries", vals: ["draft"]}],
+        tables: [{rel: table, columns: [{name: "status", type: {schema: "public", name: "queries"}, not_null: true}]}],
+      }]},
+      queries: [{
+        name:    "ListItems",
+        cmd:     ":many",
+        text:    "SELECT status::text AS status FROM items",
+        columns: [{name: "status", type: {name: "text"}, not_null: true, table: table}],
+      }],
+    }
+    source = generated_source(request.to_json)
+    source.should contain("struct ListItemsRow")
+    source.should contain("getter status : String")
+    source.should_not contain("enum Queries")
+  end
 end
