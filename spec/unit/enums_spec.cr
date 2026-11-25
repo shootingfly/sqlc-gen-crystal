@@ -31,6 +31,15 @@ describe "database enums" do
     end
   end
 
+  it "lets an enum use the unused result name of a write-only query" do
+    request = JSON.parse(enum_request("delete_author_row"))
+    request["queries"].as_a << JSON.parse(%({"name":"DeleteAuthor","cmd":":exec","text":"DELETE FROM authors"}))
+    source = generated_source(request.to_json)
+    source.should contain("enum DeleteAuthorRow")
+    source.should contain("def delete_author() : Nil")
+    source.should_not contain("struct DeleteAuthorRow")
+  end
+
   it "rejects empty enum definitions" do
     expect_raises(CrSQL::Error, /has no labels/) { generated_source(enum_request(labels: [] of String)) }
   end

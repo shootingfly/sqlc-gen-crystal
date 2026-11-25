@@ -93,7 +93,7 @@ describe "embedded records" do
   it "rejects collisions between embedded table types and query result types" do
     request = JSON.parse(embedding_request)
     request["queries"][0].as_h["name"] = JSON::Any.new("Users")
-    expect_raises(CrSQL::Error, /collides with a query result type/) { generated_source(request.to_json) }
+    expect_raises(CrSQL::Error, /Query result type UsersRow is duplicated/) { generated_source(request.to_json) }
   end
 
   it "rejects embedded records in parameter positions" do

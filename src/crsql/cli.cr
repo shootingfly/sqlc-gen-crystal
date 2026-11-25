@@ -1,5 +1,4 @@
 require "option_parser"
-require "yaml"
 require "./project"
 
 module CrSQL

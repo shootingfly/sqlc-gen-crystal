@@ -1,4 +1,5 @@
 require "file_utils"
+require "./project_config"
 
 module CrSQL
   class Project
@@ -89,13 +90,13 @@ module CrSQL
     end
 
     def generate(file : String?) : Int32
-      path = config_path(file)
-      outputs = generated_files(path)
+      config = ProjectConfig.load(config_path(file))
+      outputs = config.outputs
       sqlc = Process.find_executable("sqlc") || raise Error.new("sqlc was not found. Install it from https://docs.sqlc.dev/en/latest/overview/install.html")
       crystal = Process.find_executable("crystal") || raise Error.new("crystal was not found; it is required to format generated code")
       bin_directory = File.dirname(File.expand_path(@executable))
       env = {"PATH" => bin_directory + Process::PATH_DELIMITER + (ENV["PATH"]? || "")}
-      status = Process.run(sqlc, ["generate", "--file", path], env: env, chdir: File.dirname(path), output: @output, error: @error)
+      status = Process.run(sqlc, ["generate", "--file", config.path], env: env, chdir: config.directory, output: @output, error: @error)
       return status.exit_code unless status.success?
       outputs.each do |output|
         raise Error.new("Expected generated file was not found: #{output}") unless File.file?(output)
@@ -106,8 +107,7 @@ module CrSQL
     end
 
     def check(file : String?) : Int32
-      path = config_path(file)
-      outputs = generated_files(path)
+      config = ProjectConfig.load(config_path(file))
       sqlc = Process.find_executable("sqlc") || raise Error.new("sqlc was not found. Install it from https://docs.sqlc.dev/en/latest/overview/install.html")
       crystal = Process.find_executable("crystal") || raise Error.new("crystal was not found; it is required to format generated code")
       bin_directory = File.dirname(File.expand_path(@executable))
@@ -115,14 +115,14 @@ module CrSQL
       temporary = File.tempname("crsql-check-")
       Dir.mkdir(temporary, 0o700)
       begin
-        staged = check_configuration(path, temporary)
+        document, staged = config.stage(temporary)
         temporary_config = File.join(temporary, "sqlc.yaml")
-        File.write(temporary_config, staged[0].to_yaml)
-        status = Process.run(sqlc, ["compile", "--file", temporary_config], env: env, chdir: File.dirname(path), output: @output, error: @error)
+        File.write(temporary_config, document.to_yaml)
+        status = Process.run(sqlc, ["compile", "--file", temporary_config], env: env, chdir: config.directory, output: @output, error: @error)
         return status.exit_code unless status.success?
-        status = Process.run(sqlc, ["generate", "--file", temporary_config], env: env, chdir: File.dirname(path), output: @output, error: @error)
+        status = Process.run(sqlc, ["generate", "--file", temporary_config], env: env, chdir: config.directory, output: @output, error: @error)
         return status.exit_code unless status.success?
-        candidates = staged[1]
+        candidates = staged.map(&.candidate)
         candidates.each do |candidate|
           raise Error.new("Expected generated file was not found: #{candidate}") unless File.file?(candidate)
         end
@@ -130,9 +130,9 @@ module CrSQL
         status = Process.run(crystal, ["tool", "format"] + candidates, output: IO::Memory.new, error: @error)
         return status.exit_code unless status.success?
         stale = false
-        outputs.zip(candidates).each do |output, candidate|
-          if !File.file?(output) || File.read(output) != File.read(candidate)
-            @error.puts "crsql: Generated file is missing or out of date: #{output}"
+        staged.each do |entry|
+          if !File.file?(entry.output) || File.read(entry.output) != File.read(entry.candidate)
+            @error.puts "crsql: Generated file is missing or out of date: #{entry.output}"
             stale = true
           end
         end
@@ -145,40 +145,6 @@ module CrSQL
       ensure
         FileUtils.rm_rf(temporary)
       end
-    end
-
-    private def check_configuration(path, temporary)
-      document = YAML.parse(File.read(path))
-      plugins = crsql_plugins(document)
-      selected = [] of YAML::Any
-      candidates = [] of String
-      document["sql"].as_a.each do |section|
-        entries = section["codegen"]?.try(&.as_a.select { |entry| plugins.includes?(entry["plugin"].as_s) }) || [] of YAML::Any
-        next if entries.empty?
-        section.as_h.delete(YAML::Any.new("gen"))
-        section.as_h[YAML::Any.new("codegen")] = YAML::Any.new(entries)
-        %w(schema queries).each do |key|
-          if value = section[key]?
-            paths = value.as_a? || [value]
-            relocated = paths.map do |source|
-              absolute = File.expand_path(source.as_s, File.dirname(path))
-              YAML::Any.new(Path[absolute].relative_to(temporary).to_s)
-            end
-            section.as_h[YAML::Any.new(key)] = value.as_a? ? YAML::Any.new(relocated) : relocated.first
-          end
-        end
-        entries.each do |entry|
-          directory = "output-#{candidates.size}"
-          entry.as_h[YAML::Any.new("out")] = YAML::Any.new(directory)
-          candidates << File.join(temporary, directory, "queries.cr")
-        end
-        selected << section
-      end
-      document.as_h[YAML::Any.new("sql")] = YAML::Any.new(selected)
-      document.as_h[YAML::Any.new("plugins")] = YAML::Any.new(document["plugins"].as_a.select { |plugin| plugins.includes?(plugin["name"].as_s) })
-      {document, candidates}
-    rescue ex : YAML::ParseException | TypeCastError | KeyError
-      raise Error.new("Invalid configuration #{path}: #{ex.message}")
     end
 
     private def config(module_name, engine)
@@ -224,32 +190,6 @@ module CrSQL
       else
         raise Error.new("No sqlc configuration found. Run crsql init first")
       end
-    end
-
-    private def generated_files(path) : Array(String)
-      document = YAML.parse(File.read(path))
-      plugins = crsql_plugins(document)
-      files = [] of String
-      document["sql"].as_a.each do |section|
-        section["codegen"]?.try(&.as_a).try(&.each do |codegen|
-          if plugins.includes?(codegen["plugin"].as_s)
-            files << File.expand_path(File.join(codegen["out"].as_s, "queries.cr"), File.dirname(path))
-          end
-        end)
-      end
-      raise Error.new("No crsql codegen entry found in #{path}") if files.empty?
-      raise Error.new("Multiple crsql entries target the same generated file in #{path}") unless files.uniq.size == files.size
-      files
-    rescue ex : YAML::ParseException | TypeCastError | KeyError
-      raise Error.new("Invalid configuration #{path}: #{ex.message}")
-    end
-
-    private def crsql_plugins(document) : Array(String)
-      plugins = document["plugins"].as_a.select do |plugin|
-        command = plugin["process"]?.try(&.["cmd"]?).try(&.as_s?)
-        command && File.basename(command) == "crsql"
-      end.map { |plugin| plugin["name"].as_s }
-      plugins
     end
   end
 end

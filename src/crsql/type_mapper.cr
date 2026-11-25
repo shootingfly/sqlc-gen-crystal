@@ -61,7 +61,6 @@ module CrSQL
     }
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
-    record OverridePattern, rule : Protocol::TypeOverride, selector : String, parts : Array(String), specificity : Int32
     getter enums : Enums
     getter uses_converters = false
     getter uses_enum_arrays = false
@@ -72,9 +71,6 @@ module CrSQL
     getter uses_precise_time = false
     getter uses_array_bind = false
     @default_schema : String
-    @type_overrides = {} of Tuple(String, Bool, Bool) => Protocol::TypeOverride
-    @column_overrides = {} of Tuple(String, Bool, Bool) => Protocol::TypeOverride
-    @wildcard_overrides = [] of OverridePattern
     @mysql_enum_types : Set(String)
 
     def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql")
@@ -89,7 +85,7 @@ module CrSQL
       catalog.try(&.schemas.each { |schema| schema.enums.each { |definition| @mysql_enum_types << definition.name } })
       @default_schema = catalog.try(&.default_schema) || "public"
       @enums = Enums.new(catalog, Naming.new(options.rename))
-      prepare_overrides(options.overrides)
+      @overrides = TypeOverrides.new(options.overrides, @default_schema) { |name| canonical_type(name) }
     end
 
     def map(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
@@ -179,7 +175,7 @@ module CrSQL
     def resolve(column : Protocol::Column, table : Protocol::Identifier? = nil) : Resolution
       validate_column(column)
       @uses_time = true if %w(pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
-      if rule = override_for(column, table)
+      if rule = @overrides.lookup(column, table) { canonical_type(column.type) }
         read_type = rule.db_read_type || (mysql_decimal?(column) && rule.crystal_type == "Float64" ? "Float64" : wire_type(column))
         if mysql_decimal?(column)
           unless %w(String Float64).includes?(read_type)
@@ -296,127 +292,6 @@ module CrSQL
       schema = parts.size == 2 ? parts.first : (TYPES.has_key?(name) || ALIASES.has_key?(name) ? "pg_catalog" : @default_schema)
       name = ALIASES[name]? || name if schema == "pg_catalog"
       "#{schema}.#{name}"
-    end
-
-    private def column_identity(column, table = nil)
-      origin = table || column.table
-      return nil unless origin
-      name = column.original_name.empty? ? column.name : column.original_name
-      "#{origin.schema.empty? ? @default_schema : origin.schema}.#{origin.name}.#{name}"
-    end
-
-    private def selector(rule)
-      if value = rule.column
-        parts = value.split('.')
-        parts.size == 2 ? "#{@default_schema}.#{value}" : value
-      else
-        canonical_type(rule.db_type.not_nil!)
-      end
-    end
-
-    private def override_for(column, table)
-      unless @column_overrides.empty? && @wildcard_overrides.empty?
-        if identity = column_identity(column, table)
-          if rule = @column_overrides[{identity, column.is_array, !column.not_null}]?
-            return rule
-          end
-          unless @wildcard_overrides.empty?
-            parts = identity.split('.')
-            @wildcard_overrides.each do |pattern|
-              rule = pattern.rule
-              if rule.array == column.is_array && (rule.nullable.nil? || rule.nullable == !column.not_null) && column_match?(pattern.parts, parts)
-                return rule
-              end
-            end
-          end
-        end
-      end
-      return nil if @type_overrides.empty?
-      @type_overrides[{canonical_type(column.type), column.is_array, !column.not_null}]?
-    end
-
-    private def column_match?(pattern, identity)
-      pattern.size == identity.size && pattern.each_with_index.all? { |expected, index| expected == "*" || expected == identity[index] }
-    end
-
-    private def patterns_overlap?(left, right)
-      left.each_with_index.all? { |part, index| part == "*" || right[index] == "*" || part == right[index] }
-    end
-
-    private def prepare_overrides(rules)
-      prepared = [] of OverridePattern
-      rules.each_with_index do |rule, index|
-        if rule.db_type.nil? == rule.column.nil?
-          raise Error.new("Override #{index + 1} must set exactly one of db_type or column")
-        end
-        value = rule.column || rule.db_type.not_nil!
-        parts = value.split('.')
-        allowed = rule.column ? (2..3) : (1..2)
-        unless allowed.includes?(parts.size) && parts.all? { |part| !part.empty? && (!part.includes?('*') || (rule.column && part == "*")) }
-          raise Error.new("Invalid override selector #{value.inspect}")
-        end
-        validate_type(rule.crystal_type)
-        rule.db_read_type.try { |type| validate_type(type) }
-        if converter = rule.converter
-          unless converter.matches?(/\A(?:::)?[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*\z/)
-            raise Error.new("Invalid converter constant #{converter.inspect}")
-          end
-        end
-        normalized = selector(rule)
-        components = normalized.split('.')
-        pattern = OverridePattern.new(rule, normalized, components, components.count { |part| part != "*" })
-        prepared.each do |previous|
-          other = previous.rule
-          next unless !!rule.column == !!other.column && rule.array == other.array &&
-                      (rule.nullable.nil? || other.nullable.nil? || rule.nullable == other.nullable)
-          overlap = if rule.column && other.column
-                      pattern.specificity == previous.specificity && patterns_overlap?(pattern.parts, previous.parts)
-                    else
-                      pattern.selector == previous.selector
-                    end
-          raise Error.new("Ambiguous overrides for #{value}") if overlap
-        end
-        prepared << pattern
-        if rule.column && components.includes?("*")
-          @wildcard_overrides << pattern
-        else
-          target = rule.column ? @column_overrides : @type_overrides
-          # Expand an unrestricted nullability rule into both lookup keys.
-          {false, true}.each do |nullable|
-            target[{normalized, rule.array, nullable}] = rule if rule.nullable.nil? || rule.nullable == nullable
-          end
-        end
-      end
-      @wildcard_overrides.sort_by! { |pattern| -pattern.specificity }
-    end
-
-    private def validate_type(type : String)
-      # Restrict configuration to type syntax, never arbitrary Crystal expressions.
-      token = /(?:::)?[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*|[(),?]/
-      tokens = type.scan(token).map(&.[0])
-      unless tokens.join == type.gsub(/\s+/, "") && !tokens.empty? && !tokens.last.ends_with?('?')
-        raise Error.new("Invalid Crystal type #{type.inspect}; outer nullability is inferred")
-      end
-      index = consume_type(tokens, 0)
-      raise Error.new("Invalid Crystal type #{type.inspect}") unless index == tokens.size
-    end
-
-    private def consume_type(tokens, index) : Int32
-      unless token = tokens[index]?
-        raise Error.new("Incomplete Crystal type")
-      end
-      raise Error.new("Invalid Crystal type near #{token.inspect}") unless token[0].ascii_letter? || token.starts_with?("::")
-      index += 1
-      if tokens[index]? == "("
-        index = consume_type(tokens, index + 1)
-        while tokens[index]? == ","
-          index = consume_type(tokens, index + 1)
-        end
-        raise Error.new("Unbalanced Crystal type") unless tokens[index]? == ")"
-        index += 1
-      end
-      index += 1 if tokens[index]? == "?"
-      index
     end
   end
 end

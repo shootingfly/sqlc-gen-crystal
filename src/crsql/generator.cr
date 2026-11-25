@@ -1,6 +1,5 @@
 module CrSQL
   class Generator
-    COMMANDS         = %w(:one :many :exec :execrows :execresult :execlastid :batchone :batchmany :batchexec :copyfrom)
     RESERVED_METHODS = %w(initialize db transaction with_transaction with_timeout statement_timeout with_observer observer with_cancellation cancellation class clone dup hash inspect itself object_id same? tap to_s try)
 
     def initialize(@request : Protocol::Request)
@@ -11,8 +10,6 @@ module CrSQL
       @emitted_tables = {} of String => String
       @embedded_readers = {} of String => String
       @catalog_tables = {} of Tuple(String, String) => Protocol::Table
-      @query_method_names = {} of String => String
-      @query_result_names = Set(String).new
       @uses_copy = false
     end
 
@@ -27,17 +24,14 @@ module CrSQL
       @uses_copy = false
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
       index_catalog
-      index_query_names
 
       unless @options.mysql_unsigned_insert_ids.empty?
         raise Error.new("mysql_unsigned_insert_ids is only supported with MySQL") unless @request.settings.engine == "mysql"
         names = @options.mysql_unsigned_insert_ids
         raise Error.new("Duplicate mysql_unsigned_insert_ids query") unless names.uniq.size == names.size
+        query_names = @request.queries.map(&.name).to_set
         names.each do |name|
-          query = @request.queries.find { |candidate| candidate.name == name } || raise Error.new("Unknown mysql_unsigned_insert_ids query #{name.inspect}")
-          unless query.insert_into_table && %w(:exec :execrows :execresult :execlastid).includes?(query.cmd)
-            raise Error.new("mysql_unsigned_insert_ids #{name} requires an INSERT execution query")
-          end
+          raise Error.new("Unknown mysql_unsigned_insert_ids query #{name.inspect}") unless query_names.includes?(name)
         end
       end
 
@@ -51,24 +45,18 @@ module CrSQL
           end
         end
       end
-      used = Set(String).new
+      methods = Set(String).new
       models = String::Builder.new
       queries = String::Builder.new
       @request.queries.each do |original_query|
         query = original_query.with_nullable_results(@options.nullable_results[original_query.name]? || [] of String)
         begin
-          method_name = @query_method_names[query.name]
-          if RESERVED_METHODS.includes?(method_name) || !used.add?(method_name)
+          method_name = Names.method_name(query.name)
+          if RESERVED_METHODS.includes?(method_name) || !methods.add?(method_name)
             raise Error.new("Query method #{method_name.inspect} is duplicated or reserved")
           end
-          result_name = @naming.type("#{Names.constant(method_name)}Row")
-          if !used.add?("type:#{result_name}")
-            raise Error.new("Query result type #{result_name} is duplicated")
-          end
-          unless COMMANDS.includes?(query.cmd)
-            raise Error.new("Unsupported query annotation #{query.cmd.inspect}")
-          end
-          emit(query, method_name, models, queries)
+          command = QueryCommand.from_annotation(query.cmd)
+          emit(query, command, method_name, models, queries)
         rescue ex : Error
           raise Error.new("#{query.filename}: query #{query.name}: #{ex.message}")
         end
@@ -81,7 +69,6 @@ module CrSQL
           raise Error.new("Generated model #{name} conflicts with a builtin or generated helper")
         end
       end
-      reserved.concat(used.select(&.starts_with?("type:")).map { |name| name.sub(/\Atype:/, "") })
       reserved.concat(@model_names)
       enums = @mapper.enums.generate(reserved)
       contents = String.build do |io|
@@ -153,12 +140,16 @@ module CrSQL
       names
     end
 
-    private def emit(query, method_name, models, queries)
-      if @request.settings.engine != "postgresql" && query.cmd == ":copyfrom"
+    private def emit(query, command : QueryCommand, method_name, models, queries)
+      if @request.settings.engine != "postgresql" && command.copy_from?
         raise Error.new(":copyfrom is only supported with PostgreSQL")
       end
-      if @request.settings.engine == "postgresql" && query.cmd == ":execlastid"
+      if @request.settings.engine == "postgresql" && command.exec_last_id?
         raise Error.new(":execlastid is only supported with MySQL or SQLite")
+      end
+      unsigned = unsigned_insert_id?(query)
+      if unsigned && !(query.insert_into_table && command.execution?)
+        raise Error.new("mysql_unsigned_insert_ids #{query.name} requires an INSERT execution query")
       end
       params = query.params.sort_by(&.number)
       unless params.map(&.number) == (1..params.size).to_a
@@ -171,30 +162,13 @@ module CrSQL
         raise Error.new("sqlc.slice is only supported in query parameters") if column.is_sqlc_slice
         column.embed_table ? embedded_type(column, models) : @mapper.map(column)
       end
-      returns_rows = %w(:one :many :batchone :batchmany).includes?(query.cmd)
-      if returns_rows && fields.empty?
+      if command.returns_rows? && fields.empty?
         raise Error.new("Row-returning queries must have result columns")
-      elsif !returns_rows && !fields.empty?
+      elsif !command.returns_rows? && !fields.empty?
         raise Error.new("Use :one or :many for statements with result columns")
       end
 
-      row_type = @naming.type("#{Names.constant(method_name)}Row")
-      if returns_rows
-        shared = shared_row(query)
-        emit_model = true
-        if shared
-          row_type, identity = shared
-          emit_model = register_table_model(row_type, identity)
-        end
-        if emit_model
-          if shared
-            table = catalog_table(query.columns.first.table.not_nil!).not_nil!
-            emit_model(models, row_type, fields, types, table.columns.map(&.comment), table.comment)
-          else
-            emit_model(models, row_type, fields, types, query.columns.map { |column| column_comment(column) }, complete_table_comment(query.columns))
-          end
-        end
-      end
+      row_type = emit_query_result(models, query, method_name, fields, types) if command.returns_rows?
 
       constant = "#{method_name.upcase}_SQL"
       queries << "    #{constant} = #{query.text.inspect}\n\n"
@@ -216,28 +190,27 @@ module CrSQL
           @mapper.read(column, result_set)
         end
       end.join(", ")
-      if params_record?(query)
+      if command.requires_parameter_record? || (@options.emit_params_struct && !params.empty?)
         params_type = @naming.type("#{Names.constant(method_name)}Params")
-        if @query_result_names.includes?(params_type) || @emitted_tables.has_key?(params_type)
-          raise Error.new("Parameter record #{params_type} conflicts with a result type")
-        end
-        emit_model(models, params_type, param_names, param_types, params.map { |param| column_comment(param.column) })
-        if query.cmd == ":copyfrom"
+        emit_model(models, params_type, param_names, param_types, params.map { |param| column_comment(param.column) }, kind: "Parameter record")
+        if command.copy_from?
           emit_copy_method(queries, query, method_name, params_type, params, param_names)
           return
-        elsif batch?(query)
-          emit_batch_methods(queries, query, method_name, params_type, params, param_names, row_type, constant, reads, result_set)
+        elsif command.batch?
+          emit_batch_methods(queries, query, command, method_name, params_type, params, param_names, row_type, constant, reads, result_set)
           return
         else
-          emit_params_overloads(queries, query, method_name, params_type, param_names, row_type)
+          emit_params_overloads(queries, query, command, method_name, params_type, param_names, row_type, unsigned)
         end
       end
       setup, statement, arguments = query_arguments(query, params, param_names, constant, param_names)
-      case query.cmd
-      when ":one"
+      case command
+      when .one?
+        row_type = row_type.not_nil!
         emit_row_method(queries, query, method_name, signature, row_type, "query_one", statement, arguments, reads, result_set, row_type, setup, executor)
         emit_row_method(queries, query, "#{method_name}?", signature, "#{row_type}?", "query_one?", statement, arguments, reads, result_set, row_type, setup, executor)
-      when ":many"
+      when .many?
+        row_type = row_type.not_nil!
         emit_row_method(queries, query, method_name, signature, "Array(#{row_type})", "query_all", statement, arguments, reads, result_set, row_type, setup, executor)
         block_signature = signature.empty? ? "&" : "#{signature}, &"
         emit_observed_method(queries, query, method_name, block_signature, "Nil") do |body|
@@ -246,19 +219,36 @@ module CrSQL
           body << "        #{executor}.query_each(#{statement}#{arguments}) do |#{result_set}|\n"
           body << "          yield #{row_type}.new(#{reads})\n        end\n        nil\n      end\n"
         end
-      when ":exec", ":execrows", ":execresult", ":execlastid"
-        return_type = execution_result_type(query)
+      when .execution?
+        return_type = method_result_type(command, row_type, unsigned)
         emit_observed_method(queries, query, method_name, signature, return_type) do |body|
           body << setup
           body << "      #{execution_call(query)} do |#{executor}|\n"
-          action = unsigned_insert_id?(query) ? "as(MySql::Connection).__crsql_exec_unsigned" : "exec"
+          action = unsigned ? "as(MySql::Connection).__crsql_exec_unsigned" : "exec"
           body << "        #{executor}.#{action}(#{statement}#{arguments})"
-          body << ".rows_affected" if query.cmd == ":execrows"
-          body << ".last_insert_id" if query.cmd == ":execlastid"
+          body << ".rows_affected" if command.exec_rows?
+          body << ".last_insert_id" if command.exec_last_id?
           body << "\n"
-          body << "        nil\n" if query.cmd == ":exec"
+          body << "        nil\n" if command.exec?
           body << "      end\n"
         end
+      else
+        raise Error.new("Unsupported ordinary query annotation #{query.cmd.inspect}")
+      end
+    end
+
+    private def emit_query_result(io, query, method_name, fields, types) : String
+      if shared = shared_row(query)
+        name, identity = shared
+        if register_table_model(name, identity)
+          table = catalog_table(query.columns.first.table.not_nil!).not_nil!
+          emit_model(io, name, fields, types, table.columns.map(&.comment), table.comment)
+        end
+        name
+      else
+        name = @naming.type("#{Names.constant(method_name)}Row")
+        emit_model(io, name, fields, types, query.columns.map { |column| column_comment(column) }, complete_table_comment(query.columns), kind: "Query result type")
+        name
       end
     end
 
@@ -266,13 +256,15 @@ module CrSQL
       @request.settings.engine == "mysql" && @options.mysql_unsigned_insert_ids.includes?(query.name)
     end
 
-    private def execution_result_type(query) : String
-      case query.cmd
-      when ":execlastid" then unsigned_insert_id?(query) ? "UInt64" : "Int64"
-      when ":execresult" then unsigned_insert_id?(query) ? "MySql::UnsignedExecResult" : "DB::ExecResult"
-      when ":execrows"   then "Int64"
-      when ":exec"       then "Nil"
-      else                    raise Error.new("Unsupported execution command #{query.cmd}")
+    private def method_result_type(command : QueryCommand, row_type : String?, unsigned = false) : String
+      case command
+      in .one?, .batch_one?       then row_type.not_nil!
+      in .many?, .batch_many?     then "Array(#{row_type.not_nil!})"
+      in .exec_last_id?           then unsigned ? "UInt64" : "Int64"
+      in .exec_result?            then unsigned ? "MySql::UnsignedExecResult" : "DB::ExecResult"
+      in .batch_exec?             then "DB::ExecResult"
+      in .exec_rows?, .copy_from? then "Int64"
+      in .exec?                   then "Nil"
       end
     end
 
@@ -298,30 +290,17 @@ module CrSQL
       io << "      end\n    end\n\n"
     end
 
-    private def batch?(query)
-      %w(:batchone :batchmany :batchexec).includes?(query.cmd)
-    end
-
-    private def params_record?(query)
-      batch?(query) || query.cmd == ":copyfrom" || (@options.emit_params_struct && !query.params.empty?)
-    end
-
-    private def emit_params_overloads(io, query, method_name, params_type, names, row_type)
+    private def emit_params_overloads(io, query, command : QueryCommand, method_name, params_type, names, row_type, unsigned)
       arguments = names.map { |name| "#{name}: params.#{name}" }.join(", ")
-      return_type = case query.cmd
-                    when ":one"                                             then row_type
-                    when ":many"                                            then "Array(#{row_type})"
-                    when ":exec", ":execrows", ":execlastid", ":execresult" then execution_result_type(query)
-                    else                                                         raise Error.new("Unsupported parameter record command #{query.cmd}")
-                    end
+      return_type = method_result_type(command, row_type, unsigned)
       emit_query_doc(io, query)
       io << "    def #{method_name}(params : #{params_type}) : #{return_type}\n"
       io << "      self.#{method_name}(#{arguments})\n    end\n\n"
-      if query.cmd == ":one"
+      if command.one?
         emit_query_doc(io, query)
         io << "    def #{method_name}?(params : #{params_type}) : #{row_type}?\n"
         io << "      self.#{method_name}?(#{arguments})\n    end\n\n"
-      elsif query.cmd == ":many"
+      elsif command.many?
         emit_query_doc(io, query)
         io << "    def #{method_name}(params : #{params_type}, &) : Nil\n"
         io << "      self.#{method_name}(#{arguments}) do |row|\n        yield row\n      end\n    end\n\n"
@@ -487,15 +466,16 @@ module CrSQL
       {setup, "#{prefix}_sql", ", args: #{prefix}_args"}
     end
 
-    private def emit_batch_methods(io, query, method_name, params_type, params, names, row_type, constant, reads, result_set)
-      operation, result_type = case query.cmd
-                               when ":batchone"  then {"query_one", row_type}
-                               when ":batchmany" then {"query_all", "Array(#{row_type})"}
-                               else                   {"exec", "DB::ExecResult"}
-                               end
+    private def emit_batch_methods(io, query, command : QueryCommand, method_name, params_type, params, names, row_type, constant, reads, result_set)
+      operation = case command
+                  when .batch_one?  then "query_one"
+                  when .batch_many? then "query_all"
+                  else                   "exec"
+                  end
+      result_type = method_result_type(command, row_type)
       values = names.map { |name| "__crsql_item.#{name}" }
       setup, statement, args = query_arguments(query, params, values, constant, [] of String)
-      variants = query.cmd == ":batchone" ? [false, true] : [false]
+      variants = command.batch_one? ? [false, true] : [false]
       variants.each do |optional|
         name = optional ? "#{method_name}?" : method_name
         type = optional ? "#{result_type}?" : result_type
@@ -550,20 +530,6 @@ module CrSQL
       end)
     end
 
-    private def index_query_names
-      @query_method_names.clear
-      @query_result_names.clear
-      @request.queries.each do |query|
-        begin
-          method_name = Names.method_name(query.name)
-          @query_method_names[query.name] = method_name
-          @query_result_names << @naming.type("#{Names.constant(method_name)}Row")
-        rescue ex : Error
-          raise Error.new("#{query.filename}: query #{query.name}: #{ex.message}")
-        end
-      end
-    end
-
     private def catalog_table(origin : Protocol::Identifier) : Protocol::Table?
       catalog = @request.catalog
       return nil unless catalog
@@ -598,8 +564,8 @@ module CrSQL
       names.sort == table.columns.map(&.name).sort ? table.comment : ""
     end
 
-    private def emit_model(io, name, fields, types, comments = [] of String, comment = "")
-      raise Error.new("Result or parameter type #{name} is duplicated") unless @model_names.add?(name)
+    private def emit_model(io, name, fields, types, comments = [] of String, comment = "", *, kind = "Table result type")
+      raise Error.new("#{kind} #{name} is duplicated") unless @model_names.add?(name)
       Documentation.emit(io, comment, "  ")
       io << "  struct #{name}\n"
       fields.zip(types).each_with_index do |(field, type), index|
@@ -612,13 +578,13 @@ module CrSQL
     end
 
     private def register_table_model(name, identity) : Bool
-      if @query_result_names.includes?(name)
-        raise Error.new("Table result type #{name} collides with a query result type")
-      end
       if previous = @emitted_tables[name]?
         raise Error.new("Table result type #{name} is ambiguous") unless previous == identity
         false
       else
+        if @model_names.includes?(name)
+          raise Error.new("Table result type #{name} collides with a query result type or parameter record")
+        end
         @emitted_tables[name] = identity
         true
       end

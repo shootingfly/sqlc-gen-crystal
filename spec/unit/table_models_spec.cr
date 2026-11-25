@@ -52,8 +52,8 @@ describe "optional table result models" do
     request.catalog.not_nil!.schemas[0].tables.clear
     generator.generate["queries.cr"].should contain("def get_user() : GetUserRow")
     request.catalog.not_nil!.schemas[0].tables << CrSQL::Protocol::Table.from_json(table_model_request["catalog"]["schemas"][0]["tables"][0].to_json)
-    request.queries << CrSQL::Protocol::Query.from_json(%({"name":"Users","cmd":":exec","text":"DELETE FROM users"}))
-    expect_raises(CrSQL::Error, /Table result type UsersRow collides/) { generator.generate }
+    request.queries << CrSQL::Protocol::Query.from_json(%({"name":"Users","cmd":":one","text":"SELECT 1","columns":[{"name":"value","type":{"name":"int4"}}]}))
+    expect_raises(CrSQL::Error, /result type UsersRow is duplicated/) { generator.generate }
     request.queries.pop
     generator.generate["queries.cr"].should contain("def get_user() : UsersRow")
   end
@@ -75,10 +75,22 @@ describe "optional table result models" do
     end
   end
 
-  it "rejects table and query result type collisions" do
+  it "allows a query to share the table model even when its default result name matches" do
     request = table_model_request
     request["queries"][1].as_h["name"] = JSON::Any.new("Users")
-    expect_raises(CrSQL::Error, /collides with a query result type/) { generated_source(request.to_json) }
+    source = generated_source(request.to_json)
+    source.scan(/struct UsersRow/).size.should eq(1)
+    source.should contain("def users() : UsersRow")
+  end
+
+  it "rejects actual table and query result type collisions in either order" do
+    request = table_model_request
+    query = request["queries"][1]
+    query.as_h["name"] = JSON::Any.new("Users")
+    query["columns"].as_a.pop
+    expect_raises(CrSQL::Error, /result type UsersRow is duplicated/) { generated_source(request.to_json) }
+    request["queries"].as_a.reverse!
+    expect_raises(CrSQL::Error, /Table result type UsersRow collides with a query result type/) { generated_source(request.to_json) }
   end
 
   it "does not share a table model when matching target types use different wire types or converters" do

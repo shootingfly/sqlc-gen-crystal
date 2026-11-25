@@ -312,7 +312,8 @@ describe "crsql check" do
       crsql(["init"], directory)[0].should eq(0)
       crsql(["generate"], directory)[0].should eq(0)
       Dir.mkdir_p(File.join(directory, "src/second"))
-      FileUtils.cp(File.join(directory, "src/db/queries.cr"), File.join(directory, "src/second/queries.cr"))
+      first = File.read(File.join(directory, "src/db/queries.cr"))
+      File.write(File.join(directory, "src/second/queries.cr"), first.sub("module App::Store", "module App::SecondStore"))
       File.write(File.join(directory, "sqlc.yaml"), <<-YAML)
         version: "2"
         plugins:
@@ -339,7 +340,7 @@ describe "crsql check" do
             codegen:
               - plugin: crystal
                 out: src/second
-                options: {module: App::Store}
+                options: {module: App::SecondStore}
           - engine: postgresql
             schema: db/schema.sql
             queries: db/queries.sql
@@ -354,6 +355,7 @@ describe "crsql check" do
       result = crsql(["check"], directory)
       result[0].should eq(1)
       result[2].should contain("src/second/queries.cr")
+      result[2].should_not contain("src/db/queries.cr")
     end
   end
 

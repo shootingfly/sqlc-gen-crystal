@@ -34,8 +34,8 @@ describe CrSQL do
 
   it "rejects result names that collide after removing underscores" do
     request = request_with(<<-JSON)
-      [{"name":"Foo","cmd":":exec","text":"DELETE FROM a"},
-       {"name":"Foo_","cmd":":exec","text":"DELETE FROM b"}]
+      [{"name":"Foo","cmd":":one","text":"SELECT 1","columns":[{"name":"value","type":{"name":"int4"}}]},
+       {"name":"Foo_","cmd":":one","text":"SELECT 2","columns":[{"name":"value","type":{"name":"int4"}}]}]
       JSON
     expect_raises(CrSQL::Error, /result type FooRow is duplicated/) { CrSQL.generate(request) }
   end
