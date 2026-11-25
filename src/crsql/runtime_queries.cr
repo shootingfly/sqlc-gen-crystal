@@ -1,5 +1,8 @@
 module CrSQL::RuntimeQueries
-  TYPE_NAMES = %w(Queries QueryEvent QueryObserver)
+  TYPE_NAMES                  = %w(Queries QueryEvent QueryObserver)
+  SETUP_TYPE_NAMES            = %w(ArgumentError)
+  POSTGRESQL_SETUP_TYPE_NAMES = SETUP_TYPE_NAMES + %w(Tuple)
+  SQLITE_SETUP_TYPE_NAMES     = SETUP_TYPE_NAMES + %w(SQLite3 LibSQLite3 Symbol Exception)
 
   OBSERVATION = <<-'CRYSTAL'
     struct QueryEvent
@@ -16,6 +19,17 @@ module CrSQL::RuntimeQueries
     end
 
     alias QueryObserver = ::Proc(QueryEvent, ::Nil)
+
+  CRYSTAL
+
+  CONVERTERS = <<-'CRYSTAL'
+      private def __crsql_from_db(value, converter)
+        value.nil? ? nil : converter.from_db(value)
+      end
+
+      private def __crsql_to_db(value, converter)
+        value.nil? ? nil : converter.to_db(value)
+      end
 
   CRYSTAL
 

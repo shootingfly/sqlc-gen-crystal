@@ -52,6 +52,42 @@ describe CrSQL::Naming do
     source.should contain("struct MySQLDecimalConverter")
   end
 
+  it "rejects a result type that shadows the timeout constructor's exception" do
+    {"postgresql" => "int4", "sqlite" => "integer", "mysql" => "int"}.each do |engine, type|
+      queries = [{name: "ReadValue", cmd: ":one", text: "SELECT 1", columns: [{name: "value", type: {name: type}}]}]
+      expect_raises(CrSQL::Error, "Generated model ArgumentError conflicts with a builtin or generated helper") do
+        generated_source(request_with(queries.to_json, %({"rename":{"read_value_row":"ArgumentError"}}), engine))
+      end
+    end
+  end
+
+  it "only reserves Enumerable when a batch or bulk import requires it" do
+    query = {name: "ReadValue", cmd: ":one", text: "SELECT 1", columns: [{name: "value", type: {name: "int4"}}]}
+    options = %({"rename":{"read_value_row":"Enumerable"}})
+    generated_source(request_with([query].to_json, options)).should contain("struct Enumerable")
+    batch = query.merge({name: "BatchReadValue", cmd: ":batchone"})
+    copy = {name: "CopyValues", cmd: ":copyfrom", text: "INSERT INTO records (id) VALUES ($1)",
+            insert_into_table: {name: "records"}, params: [{number: 1, column: {name: "id", type: {name: "int4"}}}]}
+    [[query, batch].to_json, [query, copy].to_json].each do |queries|
+      expect_raises(CrSQL::Error, "Generated model Enumerable conflicts with a builtin or generated helper") do
+        generated_source(request_with(queries, options))
+      end
+    end
+  end
+
+  it "reserves the stream type when PostgreSQL time or array decoders are emitted" do
+    query = {name: "ReadValue", cmd: ":one", text: "SELECT 1", columns: [{name: "value", type: {name: "int4"}}]}
+    options = %({"rename":{"read_value_row":"IO"}})
+    generated_source(request_with([query].to_json, options)).should contain("struct IO")
+    time = {name: "ReadTime", cmd: ":one", text: "SELECT value", columns: [{name: "value", type: {name: "time"}}]}
+    array = {name: "ReadArray", cmd: ":one", text: "SELECT value", columns: [{name: "value", type: {name: "int4"}, is_array: true}]}
+    [[query, time].to_json, [query, array].to_json].each do |queries|
+      expect_raises(CrSQL::Error, "Generated model IO conflicts with a builtin or generated helper") do
+        generated_source(request_with(queries, options))
+      end
+    end
+  end
+
   it "detects collisions between renamed result types across queries" do
     queries = [{name: "First", cmd: ":one", text: "SELECT 1", columns: [{name: "value", type: {name: "int4"}}]},
                {name: "Second", cmd: ":one", text: "SELECT 2", columns: [{name: "value", type: {name: "int4"}}]}]

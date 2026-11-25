@@ -9,7 +9,7 @@ module CrSQL::RuntimePostgreSQL
     end
   end
 
-  ARRAY_TYPE_NAMES = %w(ArrayBuffer)
+  ARRAY_TYPE_NAMES = %w(ArrayBuffer IO)
 
   # crystal-pg's public close discards the affected-row count.
   COPY_RESULT             = {{ read_file("#{__DIR__}/runtime/postgresql/copy_result.cr") }}
