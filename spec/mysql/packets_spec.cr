@@ -106,6 +106,53 @@ describe "MySQL physical packet framing" do
     MySql::ReadPacket.new(short, connection).read_byte.should eq(11_u8)
   end
 
+  it "reads owned strings with exact byte lengths, zero bytes and lazy character counts" do
+    {"", "你好\0尾", String.new(Bytes[0xff, 0, 0xfe])}.each do |value|
+      input = IO::Memory.new
+      packet_header(input, value.bytesize, 0)
+      input << value
+      packet_header(input, 1, 1)
+      input.write_byte(42_u8)
+      input.rewind
+      connection = MySql::Connection.new(crsql_packet_test: PacketWire.new)
+      actual = MySql::ReadPacket.new(input, connection).read_string(value.bytesize)
+      actual.to_slice.should eq(value.to_slice)
+      actual.size.should eq(value.size)
+      MySql::ReadPacket.new(input, connection).read_byte.should eq(42_u8)
+      input.clear
+      input << "z" * value.bytesize
+      actual.to_slice.should eq(value.to_slice)
+    end
+  end
+
+  it "reads strings across continuation packets without consuming the next message" do
+    value = "x" * (maximum - 1) + "你好\0"
+    input = IO::Memory.new
+    packet_header(input, maximum, 0)
+    input.write(value.to_slice[0, maximum])
+    packet_header(input, value.bytesize - maximum, 1)
+    input.write(value.to_slice[maximum..])
+    packet_header(input, 1, 2)
+    input.write_byte(42_u8)
+    input.rewind
+    connection = MySql::Connection.new(crsql_packet_test: PacketWire.new)
+    MySql::ReadPacket.new(input, connection).read_string(value.bytesize).should eq(value)
+    MySql::ReadPacket.new(input, connection).read_byte.should eq(42_u8)
+  end
+
+  it "discards truncated or oversized strings before returning a value" do
+    input = IO::Memory.new(Bytes[4, 0, 0, 0, 1, 2])
+    connection = MySql::Connection.new(crsql_packet_test: PacketWire.new)
+    packet = MySql::ReadPacket.new(input, connection)
+    expect_raises(DB::ConnectionLost) { packet.read_string(4) }
+    connection.closed?.should be_true
+    input = IO::Memory.new(Bytes[9, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+    connection = MySql::Connection.new(crsql_packet_test: PacketWire.new)
+    packet = MySql::ReadPacket.new(input, connection)
+    expect_raises(DB::Error, /value exceeds/) { packet.read_lenenc_string }
+    connection.closed?.should be_true
+  end
+
   it "wraps outgoing sequence numbers and resets at a new command" do
     wire = PacketWire.new
     connection = MySql::Connection.new(crsql_packet_test: wire)

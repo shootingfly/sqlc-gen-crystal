@@ -1,4 +1,4 @@
-.PHONY: build generate test integration integration-mysql integration-sqlite check benchmark clean
+.PHONY: build generate test integration integration-mysql integration-sqlite check benchmark benchmark-runtime clean
 
 build:
 	mkdir -p bin
@@ -30,5 +30,10 @@ benchmark:
 	crystal build benchmarks/type_mapping.cr --release -o bin/crsql-type-mapping-benchmark
 	bin/crsql-type-mapping-benchmark
 
+benchmark-runtime:
+	mkdir -p bin
+	crystal build benchmarks/mysql_runtime.cr --release -o bin/crsql-mysql-runtime-benchmark
+	bin/crsql-mysql-runtime-benchmark
+
 clean:
-	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark
+	rm -f bin/crsql bin/crsql-benchmark bin/crsql-type-mapping-benchmark bin/crsql-mysql-runtime-benchmark

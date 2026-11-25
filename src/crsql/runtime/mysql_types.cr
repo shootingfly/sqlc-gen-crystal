@@ -138,6 +138,10 @@ class MySql::ResultSet
               bytes = packet.read_blob
               raise DB::Error.new("MySQL BIT values must fit in 64 bits") if bytes.size > 8
               bytes.reduce(0_u64) { |value, byte| (value << 8) | byte.to_u64 }
+            elsif column.character_set != 63 && {0xf9_u8, 0xfa_u8, 0xfb_u8, 0xfc_u8}.includes?(code)
+              # TEXT shares BLOB's wire codes. Read text directly into its
+              # final string while retaining byte buffers for binary columns.
+              packet.read_lenenc_string
             elsif column.flags.bits_set?(32_u16)
               case code
               when 0x01_u8          then packet.read_bytes(UInt8, IO::ByteFormat::LittleEndian)
@@ -226,7 +230,10 @@ class MySql::TextResultSet
   end
 
   def read(type : String?.class) : String?
-    if {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(@columns[@column_index].column_type_code)
+    column = @columns[@column_index]
+    code = column.column_type_code
+    if {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(code) ||
+       (column.character_set != 63 && {0xf9_u8, 0xfa_u8, 0xfb_u8, 0xfc_u8}.includes?(code))
       mysql_read { |packet, _, length| packet.read_string(length) }
     else
       super

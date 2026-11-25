@@ -417,6 +417,10 @@ class MySql::ResultSet
               bytes = packet.read_blob
               raise DB::Error.new("MySQL BIT values must fit in 64 bits") if bytes.size > 8
               bytes.reduce(0_u64) { |value, byte| (value << 8) | byte.to_u64 }
+            elsif column.character_set != 63 && {0xf9_u8, 0xfa_u8, 0xfb_u8, 0xfc_u8}.includes?(code)
+              # TEXT shares BLOB's wire codes. Read text directly into its
+              # final string while retaining byte buffers for binary columns.
+              packet.read_lenenc_string
             elsif column.flags.bits_set?(32_u16)
               case code
               when 0x01_u8          then packet.read_bytes(UInt8, IO::ByteFormat::LittleEndian)
@@ -505,7 +509,10 @@ class MySql::TextResultSet
   end
 
   def read(type : String?.class) : String?
-    if {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(@columns[@column_index].column_type_code)
+    column = @columns[@column_index]
+    code = column.column_type_code
+    if {0x07_u8, 0x0a_u8, 0x0c_u8}.includes?(code) ||
+       (column.character_set != 63 && {0xf9_u8, 0xfa_u8, 0xfb_u8, 0xfc_u8}.includes?(code))
       mysql_read { |packet, _, length| packet.read_string(length) }
     else
       super
@@ -885,18 +892,31 @@ class MySql::ReadPacket
   end
 
   def read_string(length)
-    String.new(__crsql_read_bytes(length))
+    size = __crsql_value_size(length)
+    return "" if size == 0
+    # Fill the final string directly; a temporary byte buffer doubles the
+    # allocation and copies every text value once more.
+    String.new(size) do |buffer|
+      read_fully(Slice.new(buffer, size))
+      {size, 0}
+    end
+  rescue error : IO::Error
+    __crsql_fail(error)
   end
 
   def read_blob
     __crsql_read_bytes(read_lenenc_int)
   end
 
-  private def __crsql_read_bytes(length) : Bytes
+  private def __crsql_value_size(length) : Int32
     if length > @connection.__crsql_max_packet_size
       __crsql_fail(DB::Error.new("MySQL value exceeds crsql_max_packet_size"))
     end
-    bytes = Bytes.new(length.to_i32)
+    length.to_i32
+  end
+
+  private def __crsql_read_bytes(length) : Bytes
+    bytes = Bytes.new(__crsql_value_size(length))
     read_fully(bytes)
     bytes
   rescue error : IO::Error
