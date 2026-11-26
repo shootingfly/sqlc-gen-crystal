@@ -5,6 +5,7 @@ module CrSQL
     getter params : Array(Protocol::Parameter)
     getter names : Array(String)
     getter types : Array(String)
+    @parameter_bindings : Array(TypeMapper::ParameterBinding)
 
     def initialize(@query : Protocol::Query, naming : Naming, @mapper : TypeMapper, @engine : String)
       @params = @query.params.sort_by(&.number)
@@ -14,8 +15,9 @@ module CrSQL
         end
       end
       @names = naming.fields(@params.map(&.column.name), "arg")
-      @types = @params.map do |param|
-        type = @mapper.map(param.column)
+      @parameter_bindings = @params.map { |param| @mapper.parameter(param.column) }
+      @types = @params.map_with_index do |param, index|
+        type = @parameter_bindings[index].type
         param.column.is_sqlc_slice ? "Array(#{type})" : type
       end
     end
@@ -29,7 +31,7 @@ module CrSQL
       plan = SQL.copy_plan(@query, default_schema)
       values = plan.parameters.map do |number|
         index = number - 1
-        @mapper.bind(@params[index].column, item_value(@names[index]))
+        @mapper.bind(@parameter_bindings[index], item_value(@names[index]))
       end
       {plan.statement, values}
     end
@@ -41,12 +43,14 @@ module CrSQL
       while locals.includes?(element)
         element += "_"
       end
-      bindings = @params.zip(values).map do |param, value|
+      bindings = @params.map_with_index do |param, index|
+        value = values[index]
+        parameter = @parameter_bindings[index]
         if param.column.is_sqlc_slice
-          binding = @mapper.bind(param.column, element)
+          binding = @mapper.bind(parameter, element)
           binding == element ? value : "#{value}.map { |#{element}| #{binding} }"
         else
-          @mapper.bind(param.column, value)
+          @mapper.bind(parameter, value)
         end
       end
       unless @params.any?(&.column.is_sqlc_slice)

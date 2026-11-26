@@ -71,6 +71,21 @@ describe "advanced query generation" do
     source.should contain("__crsql_dynamic_value_0 = __crsql_item.ids\n")
   end
 
+  it "uses the selected parameter type and element converter for ordinary and batched lists" do
+    options = Base64.strict_encode(%({"overrides":[{"column":"users.ids","crystal_type":"Domain::Id","converter":"Domain::IdConverter"}]}))
+    {":many" => "ids", ":batchone" => "__crsql_item.ids"}.each do |command, value|
+      request = JSON.parse(dynamic_request(cmd: command))
+      request.as_h["plugin_options"] = JSON::Any.new(options)
+      column = request["queries"][0]["params"][0]["column"]
+      column.as_h["table"] = JSON.parse(%({"name":"users"}))
+      column.as_h["not_null"] = JSON::Any.new(false)
+
+      source = generated_source(request.to_json)
+      source.should contain("ids : Array(Domain::Id?)")
+      source.should contain("#{value}.map { |__crsql_element| __crsql_to_db(__crsql_element, Domain::IdConverter) }")
+    end
+  end
+
   it "generates real COPY with schema quoting, parameter reordering and guarded completion" do
     source = generated_source(request_with("[#{copy_request}]"))
     source.should contain(%(COPY \\"public\\".\\"users\\"))

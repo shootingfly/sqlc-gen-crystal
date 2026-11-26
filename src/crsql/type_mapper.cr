@@ -62,6 +62,9 @@ module CrSQL
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
     record ResultRead, type : String, raw : String, decoded : String
+    record ParameterBinding, type : String, mapping : Resolution, identity : String, not_null : Bool, array : Bool, mysql_decimal : Bool
+
+    private record DatabaseType, identity : String, name : String, mysql_decimal : Bool
 
     private enum RuntimeType
       Time
@@ -164,16 +167,27 @@ module CrSQL
       end
     end
 
+    def parameter(column : Protocol::Column) : ParameterBinding
+      db_type = database_type(column.type)
+      mapping = use_type(column, db_type: db_type)
+      ParameterBinding.new(nullable(mapping.type, column), mapping, db_type.identity,
+        not_null: column.not_null, array: column.is_array, mysql_decimal: db_type.mysql_decimal)
+    end
+
     def bind(column : Protocol::Column, name : String) : String
-      mapping = use_type(column)
+      bind(parameter(column), name)
+    end
+
+    def bind(parameter : ParameterBinding, name : String) : String
+      mapping = parameter.mapping
       converter = mapping.converter
       value = if converter
                 @uses_converters = true
-                column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
+                parameter.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
               else
                 name
               end
-      if @engine == "mysql" && mapping.read_type == "String" && decimal_type?(column.type.name.downcase)
+      if parameter.mysql_decimal && mapping.read_type == "String"
         return "MySql::DecimalValue.wrap(#{value})"
       end
       return value if converter
@@ -182,17 +196,16 @@ module CrSQL
           @uses_enum_arrays = true
           "__crsql_enum_values(#{name})"
         else
-          column.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
+          parameter.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
         end
       else
-        identity = canonical_type(column.type)
-        if column.is_array && %w(pg_catalog.json pg_catalog.jsonb pg_catalog.interval pg_catalog.time pg_catalog.timetz).includes?(identity)
+        if parameter.array && %w(pg_catalog.json pg_catalog.jsonb pg_catalog.interval pg_catalog.time pg_catalog.timetz).includes?(parameter.identity)
           @uses_array_bind = true
           return "__crsql_array_bind(#{name})"
         end
-        case identity
+        case parameter.identity
         when "pg_catalog.json", "pg_catalog.jsonb"
-          column.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
+          parameter.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
         else
           name
         end
@@ -203,8 +216,8 @@ module CrSQL
       resolve_type(column, table).mapping
     end
 
-    private def use_type(column, table = nil) : Resolution
-      resolved = resolve_type(column, table)
+    private def use_type(column, table = nil, db_type = database_type(column.type)) : Resolution
+      resolved = resolve_type(column, table, db_type)
       case resolved.runtime_type
       when RuntimeType::Time         then @uses_time = true
       when RuntimeType::MySQLJSON    then @uses_json = true
@@ -217,11 +230,11 @@ module CrSQL
       resolved.mapping
     end
 
-    private def resolve_type(column, table) : ResolvedType
+    private def resolve_type(column, table, db_type = database_type(column.type)) : ResolvedType
       validate_column(column)
-      identity = canonical_type(column.type)
-      name = @engine == "postgresql" ? column.type.name : column.type.name.downcase
-      mysql_decimal = @engine == "mysql" && decimal_type?(name)
+      identity = db_type.identity
+      name = db_type.name
+      mysql_decimal = db_type.mysql_decimal
       time_type = RuntimeType::Time if identity.in?("pg_catalog.time", "pg_catalog.timetz")
       if rule = @overrides.lookup(column, table) { identity }
         read_type = rule.db_read_type || (mysql_decimal && rule.crystal_type == "Float64" ? "Float64" : wire_type(column, identity, name))
@@ -266,8 +279,16 @@ module CrSQL
       ResolvedType.new(Resolution.new(type, type))
     end
 
-    private def decimal_type?(name : String) : Bool
-      name.in?("decimal", "numeric")
+    private def database_type(identifier : Protocol::Identifier) : DatabaseType
+      identity = canonical_type(identifier)
+      name = if @engine == "postgresql"
+               identifier.name
+             elsif identifier.schema.empty?
+               identity
+             else
+               identifier.name.downcase
+             end
+      DatabaseType.new(identity, name, @engine == "mysql" && name.in?("decimal", "numeric"))
     end
 
     private def nullable(type, column)
