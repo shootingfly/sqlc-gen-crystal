@@ -87,7 +87,8 @@ module CrSQL
     @default_schema : String
     @mysql_enum_types : Set(String)
 
-    def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql")
+    def initialize(options : Protocol::Options = Protocol::Options.from_json("{}"), catalog : Protocol::Catalog? = nil, @engine : String = "postgresql",
+                   *, naming : Naming? = nil)
       unless %w(milliseconds nanoseconds).includes?(options.sqlite_time_precision)
         raise Error.new("sqlite_time_precision must be milliseconds or nanoseconds")
       end
@@ -98,7 +99,7 @@ module CrSQL
       @mysql_enum_types = Set(String).new
       catalog.try(&.schemas.each { |schema| schema.enums.each { |definition| @mysql_enum_types << definition.name } })
       @default_schema = catalog.try(&.default_schema) || "public"
-      @enums = Enums.new(catalog, Naming.new(options.rename))
+      @enums = Enums.new(catalog, naming || Naming.new(options.rename))
       @overrides = TypeOverrides.new(options.overrides, @default_schema) { |name| canonical_type(name) }
     end
 

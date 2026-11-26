@@ -69,6 +69,18 @@ describe CrSQL do
     expect_raises(CrSQL::Error, /contiguous and unique/) { CrSQL.generate(request) }
   end
 
+  it "keeps runtime type usage local across successful and failed generations" do
+    request = CrSQL::Protocol::Request.from_json(request_with("[]", engine: "mysql"))
+    generator = CrSQL::Generator.new(request)
+    empty = generator.generate
+    request.queries << CrSQL::Protocol::Query.from_json(%({"name":"ReadAmount","cmd":":one","text":"SELECT amount","columns":[{"name":"amount","type":{"name":"decimal"}}]}))
+    generator.generate["queries.cr"].should contain(%(require "big"))
+    request.queries << CrSQL::Protocol::Query.from_json(%({"name":"ReadShape","cmd":":one","text":"SELECT shape","columns":[{"name":"shape","type":{"name":"geometry"}}]}))
+    expect_raises(CrSQL::Error, /Unsupported MySQL database type/) { generator.generate }
+    request.queries.clear
+    generator.generate.should eq(empty)
+  end
+
   it "escapes interpolations in database query text" do
     query = {name: "Literal", cmd: ":one", text: "SELECT '\#{raise \"injected\"}'", columns: [{name: "value", type: {name: "text"}}]}
     source = generated_source(request_with([query].to_json))
