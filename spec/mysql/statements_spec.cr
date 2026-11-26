@@ -117,3 +117,62 @@ describe "MySQL prepared statement lifecycle" do
     end
   end
 end
+
+describe "MySQL result ownership" do
+  it "keeps a text result usable when a prepared or text handle is invoked on its connection" do
+    with_statement_connection("crsql_statement_cache_size=8") do |connection|
+      prepared = connection.prepared("SELECT CAST(3 AS SIGNED)")
+      text = connection.unprepared("SELECT CAST(4 AS SIGNED)")
+      connection.unprepared.query("SELECT CAST(1 AS SIGNED) UNION ALL SELECT CAST(2 AS SIGNED)") do |rows|
+        rows.move_next.should be_true
+        rows.read(Int64).should eq(1)
+        expect_raises(DB::Error, /active result/) { prepared.scalar }
+        expect_raises(DB::Error, /active result/) { text.scalar }
+        rows.move_next.should be_true
+        rows.read(Int64).should eq(2)
+      end
+      prepared.scalar.should eq(3)
+      text.scalar.should eq(4)
+      prepared.close
+    end
+  end
+
+  it "waits for an active result to close before deallocating a different prepared handle" do
+    with_statement_connection("crsql_statement_cache_size=8") do |connection|
+      prepared = connection.prepared("SELECT CAST(3 AS SIGNED)")
+      connection.query("SELECT CAST(1 AS SIGNED) UNION ALL SELECT CAST(2 AS SIGNED)") do |rows|
+        rows.move_next.should be_true
+        rows.read(Int64).should eq(1)
+        expect_raises(DB::Error, /active result/) { prepared.close }
+        prepared.closed?.should be_false
+        rows.move_next.should be_true
+        rows.read(Int64).should eq(2)
+      end
+      prepared.close
+      prepared.closed?.should be_true
+      connection.query_one("SELECT CAST(3 AS SIGNED)", as: Int64).should eq(3)
+    end
+  end
+
+  {true, false}.each do |prepared|
+    it "keeps a pooled connection leased until the owning result closes (prepared=#{prepared})" do
+      uri = URI.parse(ENV["MYSQL_DATABASE_URL"])
+      params = uri.query_params
+      params["prepared_statements"] = prepared.to_s
+      params["max_pool_size"] = "1"
+      uri.query = params.to_s
+      DB.open(uri.to_s) do |database|
+        database.query("SELECT CAST(1 AS SIGNED) UNION ALL SELECT CAST(2 AS SIGNED)") do |rows|
+          rows.move_next.should be_true
+          rows.read(Int64).should eq(1)
+          expect_raises(DB::Error, /active result/) { rows.statement.scalar }
+          database.pool.stats.idle_connections.should eq(0)
+          rows.move_next.should be_true
+          rows.read(Int64).should eq(2)
+        end
+        database.pool.stats.idle_connections.should eq(1)
+        database.query_one("SELECT CAST(3 AS SIGNED)", as: Int64).should eq(3)
+      end
+    end
+  end
+end
