@@ -8,17 +8,12 @@ end
 
 {% unless MySql.has_constant?(:CRSQLTransaction) %}
   module MySql::CRSQLTransactionGuard
+    include DB::CRSQLSavepointRecovery
+
     def begin_transaction : DB::Transaction
       raise DB::Error.new("MySQL transaction is closed") if closed?
       connection.as(MySql::Connection).__crsql_check_transaction
-      already_nested = @nested_transaction
-      begin
-        super
-      rescue error
-        # crystal-db reserves the child before issuing SAVEPOINT.
-        release_from_nested_transaction unless already_nested
-        raise error
-      end
+      super
     end
 
     def commit

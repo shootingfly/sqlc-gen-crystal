@@ -3,6 +3,23 @@ require "db"
 require "sqlite3"
 require "log"
 
+{% unless DB.has_constant?(:CRSQLSavepointRecovery) %}
+  module DB::CRSQLSavepointRecovery
+    def begin_transaction : DB::Transaction
+      # An existing child still owns its parent's slot.
+      return super if @nested_transaction
+
+      begin
+        super
+      rescue error
+        # crystal-db reserves the slot before issuing SAVEPOINT.
+        release_from_nested_transaction
+        raise error
+      end
+    end
+  end
+{% end %}
+
 {% unless SQLite3.has_constant?(:DynamicValue) %}
   module SQLite3
     # SQLite's actual non-null storage classes; selection is explicit through
@@ -83,9 +100,27 @@ end
   end
 {% end %}
 
+{% unless SQLite3.has_constant?(:CRSQLTransaction) %}
+  class SQLite3::CRSQLTransaction < DB::TopLevelTransaction
+    include DB::CRSQLSavepointRecovery
+
+    protected def create_save_point_transaction(parent : DB::Transaction, savepoint_name : String) : DB::SavePointTransaction
+      SQLite3::CRSQLSavePointTransaction.new(parent, savepoint_name)
+    end
+  end
+
+  class SQLite3::CRSQLSavePointTransaction < DB::SavePointTransaction
+    include DB::CRSQLSavepointRecovery
+  end
+{% end %}
+
 class SQLite3::Connection
   @__crsql_progress_restore : Proc(Nil)? = nil
   @__crsql_transaction_mode : Symbol? = nil
+
+  protected def create_transaction : DB::Transaction
+    SQLite3::CRSQLTransaction.new(self)
+  end
 
   def __crsql_with_transaction_mode(mode : Symbol, &)
     raise DB::Error.new("SQLite transaction mode can only be selected for a root transaction") if @transaction
@@ -107,7 +142,7 @@ class SQLite3::Connection
   rescue error
     # crystal-db sets its logical flag before executing BEGIN. A competing
     # writer may reject BEGIN IMMEDIATE; the same connection must remain usable.
-    @transaction = false
+    release_from_transaction
     raise error
   end
 

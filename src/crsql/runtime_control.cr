@@ -3,11 +3,12 @@ module CrSQL::RuntimeControl
   SQLITE_TYPE_NAMES = %w(SQLiteControlState)
   MYSQL_TYPE_NAMES  = %w(MySql QueryCancellationError MySQLQueryControl Channel Exception IO)
 
-  COMMON        = {{ read_file("#{__DIR__}/runtime/query_control.cr") }}
-  SQLITE_STATE  = {{ read_file("#{__DIR__}/runtime/sqlite_control_state.cr") }}
-  SQLITE_DRIVER = {{ read_file("#{__DIR__}/runtime/sqlite_control.cr") }}
-  MYSQL_DRIVER  = {{ read_file("#{__DIR__}/runtime/mysql_control.cr") }}
-  MYSQL_QUERY   = {{ read_file("#{__DIR__}/runtime/mysql_query_control.cr") }}
+  COMMON             = {{ read_file("#{__DIR__}/runtime/query_control.cr") }}
+  SAVEPOINT_RECOVERY = {{ read_file("#{__DIR__}/runtime/savepoint_recovery.cr") }}
+  SQLITE_STATE       = {{ read_file("#{__DIR__}/runtime/sqlite_control_state.cr") }}
+  SQLITE_DRIVER      = SAVEPOINT_RECOVERY + "\n" + {{ read_file("#{__DIR__}/runtime/sqlite_control.cr") }}
+  MYSQL_DRIVER       = SAVEPOINT_RECOVERY + "\n" + {{ read_file("#{__DIR__}/runtime/mysql_control.cr") }}
+  MYSQL_QUERY        = {{ read_file("#{__DIR__}/runtime/mysql_query_control.cr") }}
 
   FIELDS = <<-'CRYSTAL'
       getter cancellation : CancellationToken?

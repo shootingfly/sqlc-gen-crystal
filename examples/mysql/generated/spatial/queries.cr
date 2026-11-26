@@ -956,6 +956,23 @@ class MySql::ReadPacket
   end
 end
 
+{% unless DB.has_constant?(:CRSQLSavepointRecovery) %}
+  module DB::CRSQLSavepointRecovery
+    def begin_transaction : DB::Transaction
+      # An existing child still owns its parent's slot.
+      return super if @nested_transaction
+
+      begin
+        super
+      rescue error
+        # crystal-db reserves the slot before issuing SAVEPOINT.
+        release_from_nested_transaction
+        raise error
+      end
+    end
+  end
+{% end %}
+
 class MySql::Connection::PacketError
   getter code : Int32?
 
@@ -966,17 +983,12 @@ end
 
 {% unless MySql.has_constant?(:CRSQLTransaction) %}
   module MySql::CRSQLTransactionGuard
+    include DB::CRSQLSavepointRecovery
+
     def begin_transaction : DB::Transaction
       raise DB::Error.new("MySQL transaction is closed") if closed?
       connection.as(MySql::Connection).__crsql_check_transaction
-      already_nested = @nested_transaction
-      begin
-        super
-      rescue error
-        # crystal-db reserves the child before issuing SAVEPOINT.
-        release_from_nested_transaction unless already_nested
-        raise error
-      end
+      super
     end
 
     def commit

@@ -1,7 +1,38 @@
 require "./spec_helper"
 require "../../examples/sqlite/generated/alternate/queries"
 
+private def reject_sqlite_savepoint_start_with_active_statement(root, parent)
+  name = root.savepoint_name.not_nil!.succ
+  root.connection.prepared("SAVEPOINT #{name}").query do
+    expect_raises(DB::Error, /active result/) do
+      parent.transaction { fail "savepoint should not start" }
+    end
+  end
+end
+
 describe "SQLite active results" do
+  it "retries a failed savepoint start without releasing an existing child" do
+    with_sqlite do |_, db|
+      db.transaction do |tx|
+        root = tx.as(DB::TopLevelTransaction)
+        root.savepoint_name = "crsql_test_00000"
+        outer = Example::SQLiteStore::Queries.new(root)
+        reject_sqlite_savepoint_start_with_active_statement(root, outer)
+
+        outer.transaction do |inner|
+          reject_sqlite_savepoint_start_with_active_statement(root, inner)
+          2.times do
+            expect_raises(DB::Error, /existing nested transaction/) do
+              outer.transaction { fail "parent already has a child" }
+            end
+          end
+          inner.transaction { 42 }.should eq(42)
+        end
+        outer.transaction { 43 }.should eq(43)
+      end
+    end
+  end
+
   it "rejects reentrant generated reads without duplicating or skipping outer rows" do
     with_sqlite do |queries, db|
       first = queries.create_author(name: "first", bio: nil).id
