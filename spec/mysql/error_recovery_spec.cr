@@ -53,7 +53,57 @@ private def mysql_lock_worker_result(channel)
   end
 end
 
+private def reject_mysql_transaction_start_while_reading(connection, &)
+  connection.query("SELECT CAST(1 AS SIGNED) UNION ALL SELECT CAST(2 AS SIGNED)") do |rows|
+    rows.move_next.should be_true
+    rows.read(Int64).should eq(1)
+    expect_raises(DB::Error, /active result/) { yield }
+    rows.move_next.should be_true
+    rows.read(Int64).should eq(2)
+    rows.move_next.should be_false
+  end
+end
+
 describe "MySQL transaction error recovery" do
+  it "reuses the same connection after root transaction startup fails with an active result" do
+    DB.open(ENV["MYSQL_DATABASE_URL"]) do |database|
+      database.using_connection do |connection|
+        queries = Example::MySQLStore::Queries.new(connection)
+        # Cover both the initial policy lookup and a subsequent BEGIN.
+        2.times do
+          reject_mysql_transaction_start_while_reading(connection) do
+            queries.transaction { fail "transaction should not start" }
+          end
+          queries.transaction { 42 }.should eq(42)
+        end
+      end
+    end
+  end
+
+  it "reuses a parent after savepoint startup fails and preserves an existing child" do
+    DB.open(ENV["MYSQL_DATABASE_URL"]) do |database|
+      database.using_connection do |connection|
+        Example::MySQLStore::Queries.new(connection).transaction do |outer|
+          reject_mysql_transaction_start_while_reading(connection) do
+            outer.transaction { fail "savepoint should not start" }
+          end
+          outer.transaction do |inner|
+            2.times do
+              expect_raises(DB::Error, /existing nested transaction/) do
+                outer.transaction { fail "parent already has a child" }
+              end
+            end
+            reject_mysql_transaction_start_while_reading(connection) do
+              inner.transaction { fail "nested savepoint should not start" }
+            end
+            inner.transaction { 42 }.should eq(42)
+          end
+          outer.transaction { 42 }.should eq(42)
+        end
+      end
+    end
+  end
+
   {false, true}.each do |nested|
     it "preserves a real deadlock error and rejects the rolled-back transaction (nested=#{nested})" do
       with_mysql_lock_pair do |left, right, first, second|

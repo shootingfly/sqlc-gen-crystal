@@ -87,6 +87,8 @@ controlled.list_authors
 
 默认配置下，捕获锁等待超时后可以继续使用原事务；错误从嵌套事务传播出去时仅回滚该保存点，外层此前的修改仍保留。若错误继续传播出根事务，根事务按通常规则回滚。重试范围应根据服务器配置和业务语义决定，对外发送消息等副作用应放在提交成功后。
 
+如果连接还有活动结果，启动根事务或保存点会报错，并清理本次启动留下的驱动标记。关闭结果后可在原连接或原父事务上重新开始。父事务已有活动保存点时，重复启动的错误会保留原保存点。
+
 规则依据 [MySQL 事务错误处理](https://dev.mysql.com/doc/refman/8.4/en/innodb-error-handling.html) 和 [锁等待超时回滚配置](https://dev.mysql.com/doc/refman/8.4/en/innodb-parameters.html#sysvar_innodb_rollback_on_timeout)。[事务恢复测试](../spec/mysql/error_recovery_spec.cr) 使用两条实际连接制造死锁和锁等待，覆盖根事务、嵌套保存点、原异常保留、捕获错误后提交及同连接新事务恢复。测试账号需要读取 `performance_schema.data_lock_waits` 和 `performance_schema.threads`，以确认实际锁等待，而非依靠固定延时。自动检查覆盖上述配置关闭和开启两种情况。
 
 ## 预处理语句生命周期

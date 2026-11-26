@@ -7,11 +7,18 @@ class MySql::Connection::PacketError
 end
 
 {% unless MySql.has_constant?(:CRSQLTransaction) %}
-  class MySql::CRSQLTransaction < DB::TopLevelTransaction
+  module MySql::CRSQLTransactionGuard
     def begin_transaction : DB::Transaction
       raise DB::Error.new("MySQL transaction is closed") if closed?
       connection.as(MySql::Connection).__crsql_check_transaction
-      super
+      already_nested = @nested_transaction
+      begin
+        super
+      rescue error
+        # crystal-db reserves the child before issuing SAVEPOINT.
+        release_from_nested_transaction unless already_nested
+        raise error
+      end
     end
 
     def commit
@@ -21,6 +28,10 @@ end
       end
       super
     end
+  end
+
+  class MySql::CRSQLTransaction < DB::TopLevelTransaction
+    include MySql::CRSQLTransactionGuard
 
     protected def create_save_point_transaction(parent : DB::Transaction, savepoint_name : String) : DB::SavePointTransaction
       MySql::CRSQLSavePointTransaction.new(parent, savepoint_name)
@@ -28,19 +39,7 @@ end
   end
 
   class MySql::CRSQLSavePointTransaction < DB::SavePointTransaction
-    def begin_transaction : DB::Transaction
-      raise DB::Error.new("MySQL transaction is closed") if closed?
-      connection.as(MySql::Connection).__crsql_check_transaction
-      super
-    end
-
-    def commit
-      if connection.as(MySql::Connection).__crsql_aborted_transaction?
-        rollback
-        raise DB::Error.new("MySQL transaction was rolled back; start a new transaction")
-      end
-      super
-    end
+    include MySql::CRSQLTransactionGuard
   end
 {% end %}
 
@@ -71,6 +70,10 @@ class MySql::Connection
     end
     @__crsql_transaction_aborted = false
     unprepared.exec("BEGIN")
+  rescue error
+    # crystal-db marks the connection before policy lookup or BEGIN can fail.
+    release_from_transaction
+    raise error
   end
 
   def perform_create_savepoint(name)
