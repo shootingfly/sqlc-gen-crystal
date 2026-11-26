@@ -16,43 +16,24 @@ module CrSQL
       @mapper = TypeMapper.new(@options, @request.catalog, @request.settings.engine)
       models = ModelEmitter.new(@request.catalog, @naming, @mapper, @options.emit_table_models)
 
-      unless @options.mysql_unsigned_insert_ids.empty?
-        raise Error.new("mysql_unsigned_insert_ids is only supported with MySQL") unless @request.settings.engine == "mysql"
-        names = @options.mysql_unsigned_insert_ids
-        raise Error.new("Duplicate mysql_unsigned_insert_ids query") unless names.uniq.size == names.size
-        query_names = @request.queries.map(&.name).to_set
-        names.each do |name|
-          raise Error.new("Unknown mysql_unsigned_insert_ids query #{name.inspect}") unless query_names.includes?(name)
-        end
-      end
-
-      @options.nullable_results.each do |query_name, columns|
-        query = @request.queries.find { |candidate| candidate.name == query_name }
-        raise Error.new("Unknown nullable_results query #{query_name.inspect}") unless query
-        raise Error.new("Duplicate nullable_results column in #{query_name}") unless columns.uniq.size == columns.size
-        columns.each do |name|
-          unless query.columns.count { |column| column.name == name } == 1
-            raise Error.new("nullable_results #{query_name}.#{name} must identify exactly one result column")
-          end
-        end
-      end
+      query_options = QueryOptions.new(@request, @options)
       methods = Set(String).new
       queries = String::Builder.new
       uses_copy = false
       uses_batch = false
       @request.queries.each do |original_query|
-        query = original_query.with_nullable_results(@options.nullable_results[original_query.name]? || [] of String)
         begin
-          method_name = Names.method_name(query.name)
+          method_name = Names.method_name(original_query.name)
           if RESERVED_METHODS.includes?(method_name) || !methods.add?(method_name)
             raise Error.new("Query method #{method_name.inspect} is duplicated or reserved")
           end
-          command = QueryCommand.from_annotation(query.cmd)
-          emit(query, command, method_name, models, queries)
+          command = QueryCommand.from_annotation(original_query.cmd)
+          query = query_options.apply_nullable(original_query)
+          emit(query, command, method_name, models, queries, unsigned: query_options.unsigned_insert_id?(query.name))
           uses_copy ||= command.copy_from?
           uses_batch ||= command.batch?
         rescue ex : Error
-          raise Error.new("#{query.filename}: query #{query.name}: #{ex.message}")
+          raise Error.new("#{original_query.filename}: query #{original_query.name}: #{ex.message}")
         end
       end
 
@@ -89,14 +70,13 @@ module CrSQL
       {"queries.cr" => contents}
     end
 
-    private def emit(query, command : QueryCommand, method_name, models : ModelEmitter, queries)
+    private def emit(query, command : QueryCommand, method_name, models : ModelEmitter, queries, *, unsigned : Bool)
       if @request.settings.engine != "postgresql" && command.copy_from?
         raise Error.new(":copyfrom is only supported with PostgreSQL")
       end
       if @request.settings.engine == "postgresql" && command.exec_last_id?
         raise Error.new(":execlastid is only supported with MySQL or SQLite")
       end
-      unsigned = unsigned_insert_id?(query)
       if unsigned && !(query.insert_into_table && command.execution?)
         raise Error.new("mysql_unsigned_insert_ids #{query.name} requires an INSERT execution query")
       end
@@ -144,10 +124,6 @@ module CrSQL
       else
         methods.emit_ordinary(bindings.keyword_signature, call, params_type, param_names, unsigned: unsigned)
       end
-    end
-
-    private def unsigned_insert_id?(query) : Bool
-      @request.settings.engine == "mysql" && @options.mysql_unsigned_insert_ids.includes?(query.name)
     end
 
     private def execution_call(query, models : ModelEmitter, *, unsigned : Bool)

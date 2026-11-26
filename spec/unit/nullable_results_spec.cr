@@ -19,4 +19,21 @@ describe "nullable result corrections" do
       expect_raises(CrSQL::Error, /nullable_results/) { generated_source(nullable_request(options)) }
     end
   end
+
+  it "rejects a selector when two result columns share its alias" do
+    request = JSON.parse(nullable_request(%({"nullable_results":{"OptionalText":["text"]}})))
+    columns = request["queries"][0]["columns"].as_a
+    columns << JSON.parse(%({"name":"text","original_name":"other_value","type":{"name":"text"},"not_null":true}))
+    expect_raises(CrSQL::Error, "nullable_results OptionalText.text must identify exactly one result column") do
+      generated_source(request.to_json)
+    end
+  end
+
+  it "rejects a duplicate query name before applying the first query's column positions" do
+    request = JSON.parse(nullable_request(%({"nullable_results":{"OptionalText":["text"]}})))
+    request["queries"].as_a << JSON.parse(%({"name":"OptionalText","cmd":":exec","text":"DELETE FROM records"}))
+    expect_raises(CrSQL::Error, /Query method "optional_text" is duplicated or reserved/) do
+      generated_source(request.to_json)
+    end
+  end
 end
