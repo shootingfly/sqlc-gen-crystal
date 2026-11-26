@@ -81,6 +81,19 @@ describe "MySQL generation" do
     end
   end
 
+  it "uses the same document mapping and converter regardless of MySQL type casing" do
+    %w(json JSON Json).each do |name|
+      mapper = CrSQL::TypeMapper.new(engine: "mysql")
+      column = CrSQL::Protocol::Column.from_json({type: {name: name}}.to_json)
+      result = mapper.result_read(column, "rs")
+      result.type.should eq("JSON::Any?")
+      result.raw.should eq("rs.read(String?)")
+      result.decoded.should eq("__crsql_from_db(rs.read(String?), MySQLJSONConverter)")
+      mapper.bind(column, "payload").should eq("__crsql_to_db(payload, MySQLJSONConverter)")
+      mapper.uses_json.should be_true
+    end
+  end
+
   it "keeps MySQL catalog enums as strings, including set combinations" do
     catalog = CrSQL::Protocol::Catalog.from_json(%({"schemas":[{"name":"public","enums":[{"name":"records_tags","vals":["a","b"]}]}]}))
     mapper = CrSQL::TypeMapper.new(catalog: catalog, engine: "mysql")

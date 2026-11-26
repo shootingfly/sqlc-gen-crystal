@@ -61,6 +61,7 @@ module CrSQL
     }
 
     record Resolution, type : String, read_type : String, converter : String? = nil, enum_name : String? = nil, array : Bool = false
+    record ResultRead, type : String, raw : String, decoded : String
 
     private enum RuntimeType
       Time
@@ -103,17 +104,34 @@ module CrSQL
     end
 
     def read(column : Protocol::Column, result_set : String) : String
-      value = raw_read(column, result_set)
-      decode(column, value, result_set: result_set)
+      result_read(column, result_set).decoded
+    end
+
+    def result_read(column : Protocol::Column, result_set : String, table : Protocol::Identifier? = nil,
+                    *, optional = !column.not_null, value : String? = nil) : ResultRead
+      mapping = use_type(column, table)
+      raw = raw_expression(column, result_set, mapping, optional)
+      ResultRead.new(nullable(mapping.type, column), raw, decode_expression(column, value || raw, mapping, result_set))
     end
 
     def raw_type(column : Protocol::Column, table : Protocol::Identifier? = nil) : String
-      mapping = use_type(column, table)
-      native_array?(column, mapping) ? "Bytes" : mapping.read_type
+      driver_read_type(column, use_type(column, table))
     end
 
     def raw_read(column : Protocol::Column, result_set : String, table : Protocol::Identifier? = nil, *, optional = !column.not_null) : String
-      type = raw_type(column, table)
+      raw_expression(column, result_set, use_type(column, table), optional)
+    end
+
+    def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil, *, result_set : String = "rs") : String
+      decode_expression(column, value, use_type(column, table), result_set)
+    end
+
+    private def driver_read_type(column, mapping)
+      native_array?(column, mapping) ? "Bytes" : mapping.read_type
+    end
+
+    private def raw_expression(column, result_set, mapping, optional)
+      type = driver_read_type(column, mapping)
       if @engine == "mysql" && type == "Bytes"
         read = "__crsql_mysql_bytes(#{result_set}.read)"
         optional ? read : "#{read}.not_nil!"
@@ -126,8 +144,7 @@ module CrSQL
       end
     end
 
-    def decode(column : Protocol::Column, value : String, table : Protocol::Identifier? = nil, *, result_set : String = "rs") : String
-      mapping = use_type(column, table)
+    private def decode_expression(column, value, mapping, result_set)
       if native_array?(column, mapping)
         @uses_arrays = true
         value = "__crsql_array(#{value}, #{mapping.read_type}, #{Math.max(column.array_dims, 1)}, #{result_set}.statement.connection.as(PG::Connection))"
@@ -149,19 +166,18 @@ module CrSQL
 
     def bind(column : Protocol::Column, name : String) : String
       mapping = use_type(column)
-      if mysql_decimal?(column) && mapping.read_type == "String"
-        value = if converter = mapping.converter
-                  @uses_converters = true
-                  column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
-                else
-                  name
-                end
+      converter = mapping.converter
+      value = if converter
+                @uses_converters = true
+                column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
+              else
+                name
+              end
+      if @engine == "mysql" && mapping.read_type == "String" && decimal_type?(column.type.name.downcase)
         return "MySql::DecimalValue.wrap(#{value})"
       end
-      if converter = mapping.converter
-        @uses_converters = true
-        column.not_null ? "#{converter}.to_db(#{name})" : "__crsql_to_db(#{name}, #{converter})"
-      elsif mapping.enum_name
+      return value if converter
+      if mapping.enum_name
         if mapping.array
           @uses_enum_arrays = true
           "__crsql_enum_values(#{name})"
@@ -169,11 +185,12 @@ module CrSQL
           column.not_null ? "#{name}.to_db" : "#{name}.try(&.to_db)"
         end
       else
-        if column.is_array && %w(pg_catalog.json pg_catalog.jsonb pg_catalog.interval pg_catalog.time pg_catalog.timetz).includes?(canonical_type(column.type))
+        identity = canonical_type(column.type)
+        if column.is_array && %w(pg_catalog.json pg_catalog.jsonb pg_catalog.interval pg_catalog.time pg_catalog.timetz).includes?(identity)
           @uses_array_bind = true
           return "__crsql_array_bind(#{name})"
         end
-        case canonical_type(column.type)
+        case identity
         when "pg_catalog.json", "pg_catalog.jsonb"
           column.not_null ? "#{name}.to_json" : "#{name}.try(&.to_json)"
         else
@@ -203,10 +220,12 @@ module CrSQL
     private def resolve_type(column, table) : ResolvedType
       validate_column(column)
       identity = canonical_type(column.type)
+      name = @engine == "postgresql" ? column.type.name : column.type.name.downcase
+      mysql_decimal = @engine == "mysql" && decimal_type?(name)
       time_type = RuntimeType::Time if identity.in?("pg_catalog.time", "pg_catalog.timetz")
       if rule = @overrides.lookup(column, table) { identity }
-        read_type = rule.db_read_type || (mysql_decimal?(column) && rule.crystal_type == "Float64" ? "Float64" : wire_type(column))
-        if mysql_decimal?(column)
+        read_type = rule.db_read_type || (mysql_decimal && rule.crystal_type == "Float64" ? "Float64" : wire_type(column, identity, name))
+        if mysql_decimal
           unless %w(String Float64).includes?(read_type)
             raise Error.new("MySQL DECIMAL/NUMERIC requires String (exact) or explicit Float64 (lossy) as db_read_type")
           end
@@ -219,7 +238,7 @@ module CrSQL
         end
         return ResolvedType.new(Resolution.new(rule.crystal_type, read_type, rule.converter), time_type)
       end
-      if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && %w(datetime timestamp).includes?(column.type.name.downcase)
+      if @engine == "sqlite" && @sqlite_time_precision == "nanoseconds" && name.in?("datetime", "timestamp")
         return ResolvedType.new(Resolution.new("Time", "String", "SQLiteTimeConverter"), RuntimeType::SQLiteTime)
       end
       if @engine == "postgresql" && (definition = @enums.find(identity))
@@ -237,32 +256,30 @@ module CrSQL
                   end
         return ResolvedType.new(mapping, time_type)
       end
-      if @engine == "mysql" && column.type.name == "json"
+      if @engine == "mysql" && name == "json"
         return ResolvedType.new(Resolution.new("JSON::Any", "String", "MySQLJSONConverter"), RuntimeType::MySQLJSON)
       end
-      if mysql_decimal?(column)
+      if mysql_decimal
         return ResolvedType.new(Resolution.new("BigDecimal", "String", "MySQLDecimalConverter"), RuntimeType::MySQLDecimal)
       end
-      type = wire_type(column)
+      type = wire_type(column, identity, name)
       ResolvedType.new(Resolution.new(type, type))
     end
 
-    private def mysql_decimal?(column) : Bool
-      @engine == "mysql" && %w(decimal numeric).includes?(column.type.name.downcase)
+    private def decimal_type?(name : String) : Bool
+      name.in?("decimal", "numeric")
     end
 
     private def nullable(type, column)
       column.not_null ? type : "#{type}?"
     end
 
-    private def wire_type(column)
-      identity = canonical_type(column.type)
+    private def wire_type(column, identity, name)
       if @engine == "sqlite"
-        return SQLITE_TYPES[column.type.name.downcase]? || raise Error.new("Unsupported SQLite database type #{column.type.name.inspect}; add an explicit cast or configure db_read_type and a converter")
+        return SQLITE_TYPES[name]? || raise Error.new("Unsupported SQLite database type #{column.type.name.inspect}; add an explicit cast or configure db_read_type and a converter")
       end
       if @engine == "mysql"
         return "String" if @mysql_enum_types.includes?(column.type.name)
-        name = column.type.name.downcase
         if column.is_unsigned && (type = MYSQL_UNSIGNED_TYPES[name]?)
           return type
         end

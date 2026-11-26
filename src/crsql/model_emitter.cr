@@ -36,7 +36,8 @@ module CrSQL
         return ResultColumn.new(model.type, "#{read}.not_nil!") if column.not_null
         return ResultColumn.new("#{model.type}?", read)
       end
-      ResultColumn.new(@mapper.map(column), @mapper.read(column, result_set))
+      read = @mapper.result_read(column, result_set)
+      ResultColumn.new(read.type, read.decoded)
     end
 
     def query_row(query : Protocol::Query, method_name : String, fields : Array(String), types : Array(String)) : String
@@ -157,10 +158,15 @@ module CrSQL
         end
         name = table_model_name(key)
         context = Protocol::Identifier.new(table_name, schema)
-        if register_table_model(name, key)
+        new_model = register_table_model(name, key)
+        variables = table.columns.map_with_index { |_, index| "__value_#{index}" }
+        reads = table.columns.zip(variables).map do |column, variable|
+          value = column.not_null ? "#{variable}.not_nil!" : variable
+          @mapper.result_read(column, "rs", context, optional: true, value: value)
+        end
+        if new_model
           fields = @naming.fields(table.columns.map(&.name), "column")
-          types = table.columns.map { |column| @mapper.map(column, context) }
-          emit_model(name, fields, types, table.columns.map(&.comment), table.comment, kind: "Table result type")
+          emit_model(name, fields, reads.map(&.type), table.columns.map(&.comment), table.comment, kind: "Table result type")
         end
         # Crystal type names are case-sensitive, but their underscored forms can match.
         base = "__crsql_read_#{name.underscore}"
@@ -170,27 +176,23 @@ module CrSQL
           reader = "#{base}_#{suffix}"
           suffix += 1
         end
-        emit_embedded_reader(name, reader, table, context, witness_index)
-        EmbeddedTable.new(name, reader)
+        embedded = EmbeddedTable.new(name, reader)
+        emit_embedded_reader(embedded, context, witness_index, variables, reads)
+        embedded
       end
     end
 
-    private def emit_embedded_reader(name, reader, table, context, witness_index)
+    private def emit_embedded_reader(embedded, context, witness_index, variables, reads)
       io = @readers
-      variables = table.columns.map_with_index { |_, index| "__value_#{index}" }
-      io << "    private def #{reader}(rs : DB::ResultSet) : #{name}?\n"
-      table.columns.zip(variables).each do |column, variable|
-        io << "      #{variable} = #{@mapper.raw_read(column, "rs", context, optional: true)}\n"
+      io << "    private def #{embedded.reader}(rs : DB::ResultSet) : #{embedded.type}?\n"
+      variables.zip(reads).each do |variable, read|
+        io << "      #{variable} = #{read.raw}\n"
       end
       io << "      if #{variables[witness_index]}.nil?\n"
       io << "        return nil if #{variables.map { |variable| "#{variable}.nil?" }.join(" && ")}\n"
       io << "        raise DB::Error.new(#{("Unexpected null presence column in embedded #{context.schema}.#{context.name}").inspect})\n"
       io << "      end\n"
-      reads = table.columns.zip(variables).map do |column, variable|
-        value = column.not_null ? "#{variable}.not_nil!" : variable
-        @mapper.decode(column, value, context)
-      end
-      io << "      #{name}.new(#{reads.join(", ")})\n    end\n\n"
+      io << "      #{embedded.type}.new(#{reads.join(", ", &.decoded)})\n    end\n\n"
     end
   end
 end
