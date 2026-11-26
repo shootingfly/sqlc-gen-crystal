@@ -20,7 +20,7 @@ module CrSQL
         select_mysql(mapper)
       when "sqlite"
         @driver = "sqlite3"
-        @driver_preamble.concat({RuntimeControl::SQLITE_DRIVER, "\n"})
+        @driver_preamble.concat({RuntimeControl::SQLITE_STATEMENTS, "\n", RuntimeControl::SQLITE_DRIVER, "\n"})
         add(@module_preamble, RuntimeControl::COMMON, RuntimeControl::TYPE_NAMES)
         add(@module_preamble, RuntimeControl::SQLITE_STATE, RuntimeControl::SQLITE_TYPE_NAMES)
         add(@module_preamble, RuntimeTypes::SQLITE_PRECISE_TIME, RuntimeTypes::SQLITE_PRECISE_TIME_TYPE_NAMES) if mapper.uses_precise_time
