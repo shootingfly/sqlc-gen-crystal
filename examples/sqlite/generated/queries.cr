@@ -85,6 +85,7 @@ require "log"
 
   class SQLite3::Connection
     getter? __crsql_disposing : Bool = false
+    @__crsql_open_statements : Set(SQLite3::Statement)? = nil
 
     def prepared
       SQLite3::CRSQLPreparedQueries.new(self)
@@ -94,14 +95,24 @@ require "log"
       fetch_or_build_prepared_statement(query).as(SQLite3::Statement)
     end
 
+    def __crsql_track_statement(statement : SQLite3::Statement) : Nil
+      statements = @__crsql_open_statements ||= Set(SQLite3::Statement).new.compare_by_identity
+      statements.add(statement)
+    end
+
     def __crsql_forget_statement(statement : SQLite3::Statement) : Nil
-      if prepared_statements_cache? && !__crsql_disposing?
-        @statements_cache.__crsql_forget(statement.command, statement)
-      end
+      return if __crsql_disposing?
+      @__crsql_open_statements.try(&.delete(statement))
+      @statements_cache.__crsql_forget(statement.command, statement) if prepared_statements_cache?
     end
 
     def do_close
       @__crsql_disposing = true
+      # The cache indexes reusable statements. Close every open handle before
+      # handing native connection cleanup back to the driver.
+      @__crsql_open_statements.try(&.each(&.close))
+      @__crsql_open_statements = nil
+      @statements_cache.clear
       previous_def
     ensure
       @__crsql_disposing = false
@@ -115,6 +126,11 @@ require "log"
 
   class SQLite3::Statement
     @__crsql_busy : Bool = false
+
+    def initialize(connection, command)
+      previous_def
+      sqlite3_connection.__crsql_track_statement(self)
+    end
 
     protected def do_close
       if @__crsql_busy && !sqlite3_connection.__crsql_disposing?

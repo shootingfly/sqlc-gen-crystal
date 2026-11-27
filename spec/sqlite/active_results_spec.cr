@@ -51,25 +51,51 @@ describe "SQLite active results" do
     end
   end
 
-  it "unwinds a controlled stream whose connection was closed inside the callback" do
-    with_sqlite do |queries, db|
-      first = queries.create_author(name: "first", bio: nil).id
-      queries.create_author(name: "second", bio: nil)
+  {true, false}.each do |cached|
+    it "unwinds a controlled stream whose connection was closed inside the callback (cached=#{cached})" do
+      with_sqlite(cached: cached) do |queries, db|
+        first = queries.create_author(name: "first", bio: nil).id
+        queries.create_author(name: "second", bio: nil)
 
-      db.using_connection do |connection|
-        bound = Example::SQLiteStore::Queries.new(connection)
-        controlled = bound.with_timeout(1.second)
-        expect_raises(DB::Error, /result is closed/) do
-          controlled.list_authors do |row|
-            row.id.should eq(first)
+        db.using_connection do |connection|
+          bound = Example::SQLiteStore::Queries.new(connection)
+          controlled = bound.with_timeout(1.second)
+          expect_raises(DB::Error, /result is closed/) do
+            controlled.list_authors do |row|
+              row.id.should eq(first)
+              connection.close
+            end
+          end
+          connection.closed?.should be_true
+          expect_raises(DB::Error, /connection is closed/) { bound.list_authors }
+          expect_raises(DB::Error, /connection is closed/) { controlled.list_authors }
+        end
+        db.query_one("SELECT 1", as: Int64).should eq(1)
+      end
+    end
+
+    it "closes explicit prepared statements and invalidates their results on connection disposal (cached=#{cached})" do
+      with_sqlite(cached: cached) do |_, db|
+        db.using_connection do |connection|
+          idle = connection.build_prepared_statement("SELECT 2")
+          active = connection.prepared("SELECT 2")
+          rows = active.query
+          begin
+            rows.move_next.should be_true
+            connection.close
+            connection.closed?.should be_true
+            idle.closed?.should be_true
+            active.closed?.should be_true
+            expect_raises(DB::Error, /result is closed/) { rows.move_next }
+          ensure
+            rows.close
+            idle.close
+            active.close
             connection.close
           end
         end
-        connection.closed?.should be_true
-        expect_raises(DB::Error, /connection is closed/) { bound.list_authors }
-        expect_raises(DB::Error, /connection is closed/) { controlled.list_authors }
+        db.query_one("SELECT 1", as: Int64).should eq(1)
       end
-      db.query_one("SELECT 1", as: Int64).should eq(1)
     end
   end
 

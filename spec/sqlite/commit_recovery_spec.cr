@@ -27,6 +27,28 @@ private class SQLiteSavepointRollbackFailureConnection < SQLite3::Connection
 end
 
 describe "SQLite commit failure recovery" do
+  it "discards an uncached connection after a savepoint rollback fails during a stream" do
+    options = DB::Connection::Options.new(prepared_statements_cache: false)
+    connection = SQLiteSavepointRollbackFailureConnection.new(options, SQLite3::Connection::Options.new)
+    begin
+      connection.exec("CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL, bio TEXT)")
+      queries = Example::SQLiteStore::Queries.new(connection).with_timeout(1.second)
+      original = ArgumentError.new("nested block error")
+      error = expect_raises(ArgumentError, "nested block error") do
+        queries.transaction do |outer|
+          outer.create_author(name: "pending", bio: nil)
+          outer.list_authors do |_|
+            outer.transaction { raise original }
+          end
+        end
+      end
+      error.should be(original)
+      connection.closed?.should be_true
+    ensure
+      connection.close
+    end
+  end
+
   {false, true}.each do |manual|
     it "lets outer transactions unwind safely after nested cleanup discards the connection (manual=#{manual})" do
       connection = SQLiteSavepointRollbackFailureConnection.new(DB::Connection::Options.new, SQLite3::Connection::Options.new)
