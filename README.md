@@ -22,7 +22,7 @@ Or pin it as a development dependency of your application and build it from `lib
 development_dependencies:
   crsql:
     github: shootingfly/sqlc-gen-crystal
-    version: ~> 1.0.0
+    version: ~> 1.0
 ```
 
 ```sh

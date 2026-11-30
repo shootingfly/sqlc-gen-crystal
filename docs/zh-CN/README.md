@@ -22,7 +22,7 @@ crystal build src/cli.cr --release -o bin/crsql
 development_dependencies:
   crsql:
     github: shootingfly/sqlc-gen-crystal
-    version: ~> 1.0.0
+    version: ~> 1.0
 ```
 
 ```sh
