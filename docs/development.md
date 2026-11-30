@@ -1,135 +1,48 @@
-# 查询检查、参数记录与生成文档
+# Development and verification
 
-## 检查查询和生成结果
+[简体中文](zh-CN/development.md) · [Documentation](../README.md)
 
-```sh
-crsql check
-crsql check --file config/sqlc.yaml
-```
-
-`check` 检查配置中使用 crsql 的条目：先调用 sqlc 做语法和类型分析，再在临时目录生成代码、用 Crystal 格式化，并逐个比较已有的 `queries.cr`。内容一致时退出码为零，缺失或过期时退出码为一，并提示运行 `crsql generate`。sqlc 或格式化失败时保留相应退出码。
-
-检查不会写入项目的生成目录，也不会格式化或修改已有文件。临时文件在正常返回或异常展开时清理。支持多个输出、结构和查询的列表或通配路径，以及 `sqlc.yaml`、`sqlc.yml`、`sqlc.json`。相对路径以原配置文件所在目录为基准。`generate` 和 `check` 都会解析输出路径中的符号链接，并拒绝输出路径相同的多个 crsql 条目。
-
-其他语言的生成条目会从临时配置中移除，不运行它们的插件。检查所需工具与 `generate` 相同：本机 sqlc、Crystal 和 crsql。应用运行时仍只需要生成代码及驱动。
-
-例如在持续集成中运行：
+Run the checks with the Crystal and sqlc versions in the [release verification matrix](release-verification.md). If either command is missing, see [tool setup](quickstart.md#tool-setup).
 
 ```sh
 shards install --frozen
-crsql check
-crystal spec
+make check
 ```
 
-`check` 不是应用编译检查，不执行应用测试或数据库迁移；应用编译和真实数据库测试仍由项目自己的构建与测试流程负责。查询分析沿用 sqlc 配置；规则检查继续使用 `sqlc vet`，本命令不会自动运行 `vet` 或 `verify`。
+`make check` builds the command, runs the unit and command tests, checks Crystal formatting, and verifies generated examples. After a generator change, run `make generate` and commit any resulting changes to the examples. Run the affected database integration suites for runtime changes.
 
-## 普通查询的参数记录
+## Integration tests
 
-在对应的 `codegen.options` 中开启：
+Use disposable test databases. The PostgreSQL and MySQL suites create or delete data and assume the repository's sample schema.
 
-```yaml
-options:
-  module: App::Store
-  emit_params_struct: true
-```
+| Suite | Setup | Run |
+| --- | --- | --- |
+| PostgreSQL | Set `DATABASE_URL` to a dedicated database and load `examples/postgresql/schema.sql` using `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f examples/postgresql/schema.sql`. | `make integration` |
+| MySQL | Set `MYSQL_DATABASE_URL` for a dedicated `crsql_test` database. Load `examples/mysql/schema.sql` with the MySQL client and `--default-character-set=utf8mb4`. Configure the server with the test certificates and set `MYSQL_TLS_DIR`. | `make integration-mysql` |
+| SQLite | Install the native SQLite library. Fixtures use isolated memory databases and temporary files. | `make integration-sqlite` |
 
-默认关闭。开启后，有参数的普通查询会生成 `<查询名>Params` 记录以及接受该记录的重载。例如：
+Generate disposable MySQL certificates with `sh spec/support/mysql_tls.sh /path/to/test-certs`. Load the generated server certificate, key, and authority in the test server. Authentication tests create and clean up test accounts and therefore need an appropriate administrative account. Lock-wait tests read `performance_schema.data_lock_waits` and `performance_schema.threads`. The repository workflow shows the exact container and database setup. See [Checks workflow](../.github/workflows/ci.yml).
 
-```sql
--- name: CreateAuthor :one
-INSERT INTO authors (name, bio)
-VALUES (sqlc.arg(name), sqlc.narg(bio))
-RETURNING id, name, bio;
-```
-
-```crystal
-input = App::Store::CreateAuthorParams.new(name: "Ada", bio: nil)
-author = queries.create_author(input)
-optional_author = queries.create_author?(input)
-
-# 关键字调用继续可用。
-queries.create_author(name: "Ada", bio: nil)
-```
-
-字段顺序按参数位置排列；构造器支持位置参数和具名参数。所有字段都必须提供，可空字段显式传入 `nil`。字段和记录类型遵循 `rename`，字段类型与关键字参数一致，支持枚举、数组、动态列表和自定义类型覆盖。转换器仍在执行查询时调用，不在构造记录时调用。
-
-支持 `:one` 的严格与可空方法、`:many` 的数组与块形式，以及 `:exec`、`:execrows`、`:execresult`。无参数查询不生成空参数记录。批量查询和导入原有的参数记录始终生成，不受此选项影响。
-
-```crystal
-input = App::Store::FindAuthorsByIdsParams.new([1_i64, 2_i64, nil])
-authors = queries.find_authors_by_ids(input)
-queries.find_authors_by_ids(input) do |author|
-  puts author.name
-end
-```
-
-参数记录重载委托给原关键字方法，因此共享单行数量检查、类型转换、事务连接和超时处理。逐行读取的提前退出、非局部返回与异常仍然释放结果。生成记录与已有结果、表记录或枚举重名时会在生成阶段报错。
-
-## 查询说明与来源
-
-sqlc 传入的查询说明会自动放到每个生成方法的文档注释中，包括参数记录重载、可空方法、逐行读取、批量和导入方法。提供了来源文件名时，也会生成 `Source` 注释。例如：
-
-```sql
--- name: GetAuthor :one
--- 按编号获取作者。
-SELECT id, name, bio FROM authors WHERE id = sqlc.arg(id);
-```
-
-对应生成方法上会保留查询说明和 `# Source: "query.sql"`。来源使用 sqlc 提供的文件名；当前上游通常只提供文件基本名，没有查询行号。这里不会伪造完整路径或行号。
-
-如需同时展示查询语句，可开启：
-
-```yaml
-options:
-  emit_sql_as_comment: true
-```
-
-该选项默认关闭，开启后在方法上方添加语句代码块。展示的是 sqlc 传入的语句，命名参数和宏可能已经被改写为位置占位符，并非原文件的逐字副本。查询说明不依赖此选项；查询文本常量也继续生成。
-
-这些是供开发者阅读的注释，不参与运行时查询执行。表、列和枚举类型注释也会按物理来源带入对应的生成类型及字段，规则见 [数据库注释透传](database-comments.md)。
-
-## 驱动兼容性检查
-
-面向 `main` 的拉取请求自动运行一套 Checks，使用锁定的依赖和 MySQL 8.4，锁等待超时仅回滚当前语句。同一拉取请求有新提交时取消旧检查。纯 Markdown 改动跳过自动检查，合并后按需从 Actions 手动运行。
-
-在 GitHub 的 **Actions → Checks → Run workflow** 可以按次选择 MySQL 8.4 或 9.3、是否在锁等待超时后回滚整个事务，以及使用锁定依赖还是解析 `shard.yml` 允许范围内的最新兼容版本。兼容依赖只在临时检查环境更新锁文件。更改 MySQL 事务恢复或驱动版本时，可以选择对应的组合验证。
-
-MySQL 和 SQLite 实库测试均在同一个可执行文件中加载两份独立生成的模块，覆盖共享调用方事务、各自的异常及取消令牌类型，以及不同 SQLite 模块之间的嵌套进度回调恢复。备用生成示例一同提交，由 `make generate` 重建。
-
-每次 Checks 都运行 `make check` 和三种数据库的集成测试，并使用 SQLite 3.35.0 额外运行一次 SQLite 测试。该版本是支持 `RETURNING` 的最低版本。`spec/support/sqlite_minimum.sh` 从官方源码构建独立测试库并验证源码摘要。测试先确认实际加载的原生库版本，集成测试使用系统 SQLite。
-
-## 生成器性能基准
+The minimum SQLite check builds 3.35.0 with a verified source digest. Run `sh spec/support/sqlite_minimum.sh /path/to/test-library`, then point `LIBRARY_PATH` and either `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS at that directory. Confirm the loaded version before running the suite:
 
 ```sh
-make benchmark
-PRINT_DIGEST=1 make benchmark
+crystal eval 'require "sqlite3"; puts String.new(LibSQLite3.libversion)'
+crystal spec spec/sqlite
 ```
 
-基准以发布优化模式编译，分别扫描含 1,000、5,000、10,000 个字段的查询，以及生成含 100、500、1,000 张表和对应查询的模块。每项输出重复 5 次扫描或 3 次生成的累计耗时与累计分配字节数；不包含构建输入、解析输入或访问数据库的时间。分配总量不代表峰值内存占用。
+Strict-table tests are skipped on versions below 3.37.0. The manual Checks workflow can test MySQL 8.4 or 9.3, both lock-wait rollback settings, and either locked or latest compatible driver dependencies.
 
-设置 `PRINT_DIGEST=1` 会打印各次生成内容的摘要，方便比较优化前后的输出是否一致。比较耗时时使用默认模式，固定编译器和依赖，并在同一台机器重复运行；基准不设置容易受机器负载影响的测试门槛。
+## Repository examples
 
-查询扫描直接按字节偏移匹配原字符串，先验证一次编码，再跳过各次匹配的重复编码检查，遵循 [Crystal 的匹配选项要求](https://crystal-lang.org/api/1.22.0/Regex/MatchOptions.html)。表目录按模式名和表名索引，结果类型名也在每次生成开始时索引，避免随查询数量反复遍历整个请求。索引只用于定位候选，表模型复用仍检查列顺序、来源、类型和空值属性。
+- PostgreSQL examples cover enum and array values, nested results, custom converters, import, and observation. [PostgreSQL examples](../examples/postgresql)
+- MySQL examples include standard and alternate modules plus separate calendar and spatial schemas. [MySQL examples](../examples/mysql)
+- SQLite examples include alternate modules and tables with modern features. [SQLite examples](../examples/sqlite)
 
-类型覆盖基准另用 100 条各返回 20 个字段的查询，分别配置 0、5、25、100 条精确列规则或通配列规则，累计生成 3 次。该组使用默认的独立查询结果类型。覆盖规则在映射器初始化时完成规范化与歧义检查；精确列和数据库类型通过索引查找，通配规则按具体程度匹配，避免每次生成字段的类型、读取和绑定代码时重复拆分所有规则。列规则优先级、数组与空值筛选保持一致。
+Use `make benchmark` for generator measurements or `make benchmark-runtime` for runtime workloads. Compare results on the same machine with matching compiler, driver, and database settings. Full methodology and test database requirements are documented in [the benchmark guide in Chinese](zh-CN/development.md#生成器性能基准).
 
-## 运行时性能基准
 
-```sh
-make benchmark-runtime
-MYSQL_DATABASE_URL=mysql://root@127.0.0.1:3306/crsql_test make benchmark-runtime
-```
+## Implementation structure
 
-这些基准直接加载已提交的生成代码，以发布优化模式测量运行时实现。修改运行时模板后，先执行 `make generate`。MySQL 组默认仅从内存中的物理数据包读取固定数量的 32、1,024、65,536 字节字符串，用于单独观察解码开销，无需数据库连接。
+`Project` and `ProjectConfig` run sqlc, prepare configuration paths, and stage generated output for checks. The generator consumes the sqlc analysis response and emits code through type mapping, parameter binding, model emission, and query method emission. Runtime fragments are selected per engine and included only when needed.
 
-提供专用测试库地址时，还会在独占连接的临时表中写入 2,048 行，每行含两个 1,024 字节文本字段，分别用预处理和文本协议完整读取 10 次。建表、写入和预热在计时之外；读取计时包含真实数据库传输。临时表随连接关闭而释放。输出为累计耗时与累计分配量，不能当成峰值内存或所有业务查询的加速比例。
-
-SQLite 组使用独立的内存数据库，分别读取整数、浮点数、文本，以及混合数值、空值和文本的结果。每组完整读取 3 次，每次 100,000 行、每行 4 个字段；预热在计时之外。标量读取逐值检查存储类型，直接读取整数、浮点数和空值，避免为了处理文本中的零字节而重复查询这些字段的类型。二进制字段继续使用驱动的复制逻辑，文本仍按实际字节长度读取。
-
-提供专用 MySQL 测试库地址时，短命令组还会分别测量 5,000 次带参单行读取与 2,000 次临时表参数更新，并分别使用未加密与强制加密连接。建表和预热在计时之外，计时包含完整数据库往返；测试库需支持这两种连接方式。该组用于观察短命令发送开销，不代表所有网络环境或业务查询的收益。
-
-MySQL 对不超过 60 字节的命令正文，在原有 64 字节暂存区内为包头移动数据，再一次写入完整数据包。移动最多 60 字节，不增加缓冲区分配；较长命令继续使用原有分片路径。默认未加密套接字采用同步写入，减少一次发送调用的收益主要出现在这类短命令中。
-
-列表参数基准使用同一个生成查询，分别绑定 8、128、512 个整数值，每组执行 1,000 次并逐行读取结果。默认使用独立的 SQLite 内存数据库。提供专用 MySQL 地址时，也会通过独占连接上的临时表运行同组测试。
-
-设置 `DATABASE_URL` 指向已加载 PostgreSQL 示例结构的专用测试库后，`make benchmark-runtime` 还会测量单行、小字段批量和大字段批量导入。每组预热后计时，核对导入条数，再回滚插入的数据。导入按完整行累积，缓冲区达到 16,384 字节后发送。超过 32,768 字节的缓冲区在发送后释放引用，避免大字段抬高后续批次的内存占用。
+Keep the plugin response on standard output and diagnostics on standard error. When adding or changing an engine mapping, exercise real driver reads and writes, including nullability, error paths, and resource cleanup. See the [source directory](../src/crsql) and [integration suites](#integration-tests).

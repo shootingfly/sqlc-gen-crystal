@@ -106,7 +106,7 @@ jobs:
       - name: Prepare dedicated test database
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f examples/postgresql/schema.sql
-          mysql --protocol=tcp -h127.0.0.1 -uroot crsql_test < examples/mysql/schema.sql
+          mysql --default-character-set=utf8mb4 --protocol=tcp -h127.0.0.1 -uroot crsql_test < examples/mysql/schema.sql
       # make check has already verified these committed generated queries.
       - name: PostgreSQL integration tests
         run: crystal spec spec/integration
