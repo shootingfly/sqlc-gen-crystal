@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/features.md) · [Documentation](../README.md)
 
-This checklist describes crsql 0.1.0. Use the [release verification record](release-verification.md) to choose a tested database and driver combination.
+This checklist describes crsql 1.0.0. Use the [release verification record](release-verification.md) to choose a tested database and driver combination.
 
 ✅ Tested support · ⚠️ Limited or opt-in support · 🔎 Generates code, integration coverage pending · ⬜ No generated support · — Not applicable
 

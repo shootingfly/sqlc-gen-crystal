@@ -2,7 +2,7 @@
 
 [简体中文](docs/zh-CN/CHANGELOG.md)
 
-## 0.1.0 (unreleased)
+## 1.0.0 (2026-11-30)
 
 First release of the Crystal sqlc plugin and the `crsql` command. See the [feature checklist](docs/features.md) for engine-specific support and open items.
 
@@ -13,6 +13,8 @@ First release of the Crystal sqlc plugin and the `crsql` command. See the [featu
 - All three engines support query observation and per-statement execution controls. MySQL and SQLite also provide cancellation with engine-specific limits.
 
 ### Compatibility and known limits
+
+- crsql follows semantic versioning from 1.0.0. Incompatible changes to the command, configuration, or generated interface are released only in a new major version.
 
 - Verified with Crystal 1.22.3, sqlc 1.31.1, and the driver versions in [release verification](docs/release-verification.md). SQLite 3.35.0 is the tested minimum. Strict tables require 3.37.0 or later.
 - Generated MySQL and SQLite code adapts the driver in the process that loads it. Test direct driver calls along with generated calls before upgrading a driver.

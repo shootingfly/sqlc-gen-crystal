@@ -1,8 +1,8 @@
-# 0.1.0 release verification
+# 1.0.0 release verification
 
 [简体中文](zh-CN/release-verification.md) · [Documentation](../README.md)
 
-The 2026-11-27 verification used functional baseline `e57c579eb456aa19a14b69facf61a7676dc1b344` with explicit MySQL fixture import encoding. The work happened in the previous repository, [shootingfly/crsql](https://github.com/shootingfly/crsql), where the baseline was `05635936f7614d471c455cb5639477e7fbed616d`; see its [release preparation pull request](https://github.com/shootingfly/crsql/pull/67). The history moved to this repository with the same file contents.
+The 2026-11-27 verification used functional baseline `e57c579eb456aa19a14b69facf61a7676dc1b344` with explicit MySQL fixture import encoding. The work happened in the previous repository, [shootingfly/crsql](https://github.com/shootingfly/crsql), where the baseline was `05635936f7614d471c455cb5639477e7fbed616d`; see its [release preparation pull request](https://github.com/shootingfly/crsql/pull/67). The history moved to this repository with the same file contents. The release was renumbered from the planned 0.1.0 to 1.0.0 on 2026-11-30 without code changes; unit checks and the version output were rerun after the change.
 
 Tools were Crystal 1.22.3 and sqlc 1.31.1, with `crystal-db` 0.15.0, `crystal-pg` 0.31.0, `crystal-mysql` 0.18.0, and `crystal-sqlite3` 0.24.0. The principal client was macOS on arm64, with separate Linux containers for PostgreSQL and MySQL.
 

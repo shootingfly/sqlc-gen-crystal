@@ -37,7 +37,7 @@ describe "crsql commands" do
   it "shows help without reading stdin and supports version and subcommand help" do
     with_project do |directory|
       crsql([] of String, directory)[1].should contain("Usage: crsql")
-      crsql(["--version"], directory).should eq({0, "0.1.0\n", ""})
+      crsql(["--version"], directory).should eq({0, "1.0.0\n", ""})
       crsql(["init", "--help"], directory)[1].should contain("--module")
       crsql(["generate", "--help"], directory)[1].should contain("--file")
       crsql(["check", "--help"], directory)[1].should contain("--file")

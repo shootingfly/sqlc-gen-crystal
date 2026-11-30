@@ -23,7 +23,7 @@ require "./crsql/query_method_emitter"
 require "./crsql/generator"
 
 module CrSQL
-  VERSION = "0.1.0"
+  VERSION = "1.0.0"
 
   class Error < Exception
   end
