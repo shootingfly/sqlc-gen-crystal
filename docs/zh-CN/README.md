@@ -11,7 +11,7 @@ crsql 为 PostgreSQL、MySQL 和 SQLite 生成可做静态类型检查的 Crysta
 仓库为 [shootingfly/sqlc-gen-crystal](https://github.com/shootingfly/sqlc-gen-crystal)，依赖名和命令都叫 `crsql`。从发布标签构建命令：
 
 ```sh
-git clone --branch v1.0.0 https://github.com/shootingfly/sqlc-gen-crystal.git
+git clone --branch v1.1.0 https://github.com/shootingfly/sqlc-gen-crystal.git
 cd sqlc-gen-crystal
 crystal build src/cli.cr --release -o bin/crsql
 ```
