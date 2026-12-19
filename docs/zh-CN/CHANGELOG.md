@@ -2,6 +2,10 @@
 
 [English](../../CHANGELOG.md)
 
+## 未发布
+
+- 生成的模块新增 `unique_violation?`、`deadlock?` 和 `lock_timeout?`，按各数据库的错误码判断错误（或它的 cause）是哪一类。
+
 ## 1.0.0（2026-11-30）
 
 首个版本提供用 Crystal 编写的 sqlc 进程插件和命令行工具，为 PostgreSQL、MySQL 和 SQLite 生成静态类型的数据访问代码。应用运行时使用生成代码和数据库驱动。

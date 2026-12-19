@@ -77,6 +77,9 @@ describe "SQLite extended errors and transaction recovery" do
       duplicate = expect_raises(SQLite3::Exception, /UNIQUE/) { observed.create_author(name: "first", bio: nil) }
       duplicate.code.should eq(19)
       duplicate.extended_code.should eq(2067)
+      Example::SQLiteStore.unique_violation?(duplicate).should be_true
+      Example::SQLiteStore.unique_violation?(error).should be_false
+      Example::SQLiteStore.unique_violation?(DB::Error.new("wrapped", cause: duplicate)).should be_true
       events.last.error.should be(duplicate)
       observed.list_authors.size.should eq(1)
     end
