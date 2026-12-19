@@ -122,6 +122,27 @@ DELETE FROM authors WHERE id = sqlc.arg(id);
 deleted = queries.delete_author(id: id) # => 1
 ```
 
+### Unique conflicts and deadlocks
+
+The generated module classifies database errors by their error codes, so code doesn't depend on driver messages. Each method also checks the error's causes:
+
+| Method | MySQL | PostgreSQL | SQLite |
+| --- | --- | --- | --- |
+| `Store.unique_violation?(error)` | 1062, 1586 | `23505` | 2067, 1555 |
+| `Store.deadlock?(error)` | 1213 | `40P01` | never |
+| `Store.lock_timeout?(error)` | 1205 | `55P03` | `SQLITE_BUSY`, `SQLITE_LOCKED` and their extended codes |
+
+```crystal
+begin
+  queries.create_author(name: name, bio: nil)
+rescue error
+  raise error unless Example::Store.unique_violation?(error)
+  queries.find_author_by_name(name: name)
+end
+```
+
+After a deadlock the database has rolled the whole transaction back, so run the transaction again from the start.
+
 ## Join and aggregate
 
 To count books for each author, add this table to `db/schema.sql` and run the same statement against your development database.

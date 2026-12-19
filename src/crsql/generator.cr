@@ -60,6 +60,7 @@ module CrSQL
         runtime.module_preamble.each { |fragment| io << fragment }
         io << enums
         runtime.module_types.each { |fragment| io << fragment }
+        io << runtime.errors << "\n"
         io << "  def self.open(uri : String, *, observer : QueryObserver? = nil, &)\n"
         io << "    DB.open(uri) do |database|\n"
         io << "      yield Queries.new(database, observer: observer)\n    end\n  end\n\n"

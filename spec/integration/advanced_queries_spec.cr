@@ -210,7 +210,9 @@ describe "advanced generated queries" do
       imported.moment.should eq(moment)
       imported.enabled.should be_false
       duplicate = Example::Store::CopyArraySamplesParams.new(**values.merge(id: 3_i64), data: nil, payload: nil, amount: nil, duration: nil, moment: nil, enabled: nil)
-      expect_raises(PQ::PQError) { queries.copy_array_samples([duplicate, copy]) }
+      conflict = expect_raises(PQ::PQError) { queries.copy_array_samples([duplicate, copy]) }
+      Example::Store.unique_violation?(conflict).should be_true
+      Example::Store.deadlock?(conflict).should be_false
       queries.get_array_sample?(id: 3_i64).should be_nil
       queries.create_author(name: "Joined", bio: nil)
       queries.create_author(name: "Joined 2", bio: nil)

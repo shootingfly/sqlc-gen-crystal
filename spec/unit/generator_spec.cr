@@ -12,6 +12,8 @@ describe CrSQL do
     source.should contain("def get_author?(*, id : Int64) : GetAuthorRow?")
     source.should contain("__sqlc_rs.read(String)")
     source.should contain("Queries.new(transaction, statement_timeout: statement_timeout, observer: observer)")
+    source.should contain("def self.unique_violation?(error : ::Exception) : ::Bool")
+    source.should contain(%(CRSQL_UNIQUE_VIOLATION_CODES = {"23505"}))
   end
 
   it "rejects unsupported types with the query source" do

@@ -122,6 +122,27 @@ DELETE FROM authors WHERE id = sqlc.arg(id);
 deleted = queries.delete_author(id: id) # => 1
 ```
 
+### 唯一冲突与死锁
+
+生成的模块按数据库错误码判断错误类型，代码不必依赖驱动的报错文本。每个方法也会沿着错误的 cause 往下查：
+
+| 方法 | MySQL | PostgreSQL | SQLite |
+| --- | --- | --- | --- |
+| `Store.unique_violation?(error)` | 1062、1586 | `23505` | 2067、1555 |
+| `Store.deadlock?(error)` | 1213 | `40P01` | 不会出现 |
+| `Store.lock_timeout?(error)` | 1205 | `55P03` | `SQLITE_BUSY`、`SQLITE_LOCKED` 及其扩展码 |
+
+```crystal
+begin
+  queries.create_author(name: name, bio: nil)
+rescue error
+  raise error unless Example::Store.unique_violation?(error)
+  queries.find_author_by_name(name: name)
+end
+```
+
+死锁后数据库已经回滚了整个事务，要从头重跑这个事务。
+
 ## 联表与聚合
 
 要统计每位作者的图书数，先把下面的表定义加入 `db/schema.sql`，再在开发数据库中执行同一条建表语句。

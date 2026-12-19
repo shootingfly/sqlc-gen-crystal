@@ -151,6 +151,9 @@ describe "MySQL transaction error recovery" do
             end
           end
           error.code.should eq(1213)
+          Example::MySQLStore.deadlock?(error).should be_true
+          Example::MySQLStore.deadlock?(DB::Error.new("wrapped", cause: error)).should be_true
+          Example::MySQLStore.unique_violation?(error).should be_false
           error.should be(original)
           events.last.error.should be(error)
           expect_raises(DB::Error, /rolled back/) { victim.create_author(name: "escaped write", bio: nil) }

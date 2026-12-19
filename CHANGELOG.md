@@ -2,6 +2,10 @@
 
 [简体中文](docs/zh-CN/CHANGELOG.md)
 
+## Unreleased
+
+- The generated module adds `unique_violation?`, `deadlock?` and `lock_timeout?`, which classify a database error, or one of its causes, by its error code on each engine.
+
 ## 1.0.0 (2026-11-30)
 
 First release of the Crystal sqlc plugin and the `crsql` command. See the [feature checklist](docs/features.md) for engine-specific support and open items.

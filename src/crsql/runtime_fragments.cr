@@ -8,6 +8,7 @@ module CrSQL
     getter module_preamble = [] of String
     getter module_types = [] of String
     getter query_preamble = [] of String
+    getter errors : String
 
     def initialize(engine : String, mapper : TypeMapper, *, uses_copy : Bool, uses_batch : Bool)
       @type_names.concat(TypeMapper::TYPES.values.map { |name| name.split("::").first })
@@ -17,9 +18,13 @@ module CrSQL
       case engine
       when "mysql"
         @driver = "mysql"
+        @errors = RuntimeErrors::MYSQL
+        @type_names.concat(RuntimeErrors::MYSQL_TYPE_NAMES)
         select_mysql(mapper)
       when "sqlite"
         @driver = "sqlite3"
+        @errors = RuntimeErrors::SQLITE
+        @type_names.concat(RuntimeErrors::SQLITE_TYPE_NAMES)
         @driver_preamble.concat({RuntimeControl::SQLITE_STATEMENTS, "\n", RuntimeControl::SQLITE_DRIVER, "\n"})
         add(@module_preamble, RuntimeControl::COMMON, RuntimeControl::TYPE_NAMES)
         add(@module_preamble, RuntimeControl::SQLITE_STATE, RuntimeControl::SQLITE_TYPE_NAMES)
@@ -27,6 +32,8 @@ module CrSQL
         add(@query_preamble, RuntimeQueries::SQLITE_SETUP, RuntimeQueries::SQLITE_SETUP_TYPE_NAMES)
       else
         @driver = "pg"
+        @errors = RuntimeErrors::POSTGRESQL
+        @type_names.concat(RuntimeErrors::POSTGRESQL_TYPE_NAMES)
         add(@query_preamble, RuntimeQueries::SETUP, RuntimeQueries::POSTGRESQL_SETUP_TYPE_NAMES)
       end
 
