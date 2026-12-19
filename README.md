@@ -11,7 +11,7 @@ crsql generates type-checked Crystal methods for PostgreSQL, MySQL, and SQLite. 
 The repository is [shootingfly/sqlc-gen-crystal](https://github.com/shootingfly/sqlc-gen-crystal); the shard and the command are both named `crsql`. Build the command from a release tag:
 
 ```sh
-git clone --branch v1.0.0 https://github.com/shootingfly/sqlc-gen-crystal.git
+git clone --branch v1.1.0 https://github.com/shootingfly/sqlc-gen-crystal.git
 cd sqlc-gen-crystal
 crystal build src/cli.cr --release -o bin/crsql
 ```

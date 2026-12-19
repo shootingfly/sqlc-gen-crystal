@@ -2,7 +2,7 @@
 
 [English](../../CHANGELOG.md)
 
-## 未发布
+## 1.1.0（2026-12-19）
 
 - 生成的模块新增 `unique_violation?`、`deadlock?` 和 `lock_timeout?`，按各数据库的错误码判断错误（或它的 cause）是哪一类。
 

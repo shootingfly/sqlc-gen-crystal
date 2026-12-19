@@ -2,7 +2,7 @@
 
 [简体中文](docs/zh-CN/CHANGELOG.md)
 
-## Unreleased
+## 1.1.0 (2026-12-19)
 
 - The generated module adds `unique_violation?`, `deadlock?` and `lock_timeout?`, which classify a database error, or one of its causes, by its error code on each engine.
 
