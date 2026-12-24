@@ -58,7 +58,7 @@ Tests for `STRICT` tables are skipped below 3.37.0.
 
 ## In GitHub Actions
 
-Pull requests run all of this with the locked dependencies and MySQL 8.4. Every Monday it runs again on `main` with the newest compatible drivers, to catch a driver release that breaks something. To try MySQL 9.3, the other lock-timeout setting or the newest compatible drivers, start the Checks workflow by hand.
+Pull requests run all of this with the locked dependencies and MySQL 8.4. Every Monday it runs again on `main` with the latest Crystal and the newest compatible drivers, to catch a release that breaks something. To try MySQL 9.3, the other lock-timeout setting or the newest compatible drivers, start the Checks workflow by hand.
 
 ## Benchmarks
 

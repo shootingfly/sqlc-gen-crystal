@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths-ignore:
       - '**/*.md'
-  # Weekly, Monday 02:00 UTC, with the newest compatible drivers instead of shard.lock.
+  # Weekly, Monday 02:00 UTC, with the latest Crystal and the newest compatible drivers.
   schedule:
     - cron: '0 2 * * 1'
   workflow_dispatch:
@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: crystal-lang/install-crystal@v1
         with:
-          crystal: 1.22.3
+          crystal: ${{ github.event_name == 'schedule' && 'latest' || '1.22.3' }}
       - uses: sqlc-dev/setup-sqlc@v4
         with:
           sqlc-version: 1.31.1
