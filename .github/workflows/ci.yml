@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths-ignore:
       - '**/*.md'
+  # Weekly, Monday 02:00 UTC, with the newest compatible drivers instead of shard.lock.
+  schedule:
+    - cron: '0 2 * * 1'
   workflow_dispatch:
     inputs:
       mysql:
@@ -51,7 +54,7 @@ jobs:
       MYSQL_DATABASE_URL: mysql://root@127.0.0.1:3306/crsql_test
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/crsql_test
       MYSQL_VERSION: ${{ inputs.mysql || '8.4' }}
-      SHARD_DEPENDENCIES: ${{ inputs.dependencies || 'locked' }}
+      SHARD_DEPENDENCIES: ${{ inputs.dependencies || (github.event_name == 'schedule' && 'compatible' || 'locked') }}
       MYSQL_ROLLBACK_ON_TIMEOUT: ${{ inputs.rollback_on_timeout && 'ON' || 'OFF' }}
     steps:
       - uses: actions/checkout@v4

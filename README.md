@@ -1,5 +1,11 @@
 # crsql
 
+[![Checks](https://github.com/shootingfly/sqlc-gen-crystal/actions/workflows/ci.yml/badge.svg)](https://github.com/shootingfly/sqlc-gen-crystal/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/shootingfly/sqlc-gen-crystal)](https://github.com/shootingfly/sqlc-gen-crystal/releases)
+[![Docs](https://img.shields.io/badge/docs-online-blue)](https://shootingfly.github.io/sqlc-gen-crystal/)
+[![Crystal](https://img.shields.io/badge/crystal-%3E%3D%201.22-black?logo=crystal)](https://crystal-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 [简体中文](README.zh-CN.md)
 
 crsql turns named SQL queries into type-checked Crystal methods for PostgreSQL, MySQL and SQLite. You write the SQL. The compiler knows what goes into each query and what comes out.

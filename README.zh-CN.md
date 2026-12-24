@@ -1,5 +1,11 @@
 # crsql
 
+[![Checks](https://github.com/shootingfly/sqlc-gen-crystal/actions/workflows/ci.yml/badge.svg)](https://github.com/shootingfly/sqlc-gen-crystal/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/shootingfly/sqlc-gen-crystal)](https://github.com/shootingfly/sqlc-gen-crystal/releases)
+[![Docs](https://img.shields.io/badge/docs-online-blue)](https://shootingfly.github.io/sqlc-gen-crystal/zh/)
+[![Crystal](https://img.shields.io/badge/crystal-%3E%3D%201.22-black?logo=crystal)](https://crystal-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 [English](README.md)
 
 crsql 把带名字的 SQL 查询变成经过类型检查的 Crystal 方法，支持 PostgreSQL、MySQL 和 SQLite。SQL 由你来写，每条查询要什么参数、返回什么结果，编译器都清楚。
